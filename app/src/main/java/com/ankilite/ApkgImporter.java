@@ -198,8 +198,8 @@ final class ApkgImporter {
     }
 
     private static int copyNotes(SQLiteDatabase src, SQLiteDatabase dst) {
-        SQLiteStatement st = dst.compileStatement("INSERT OR REPLACE INTO notes(id, mid, flds, tags) VALUES(?,?,?,?)");
-        Cursor c = src.rawQuery("SELECT id, mid, flds, tags FROM notes", null);
+        SQLiteStatement st = dst.compileStatement("INSERT OR REPLACE INTO notes(id, mid, flds, tags, guid) VALUES(?,?,?,?,?)");
+        Cursor c = src.rawQuery("SELECT id, mid, flds, tags, guid FROM notes", null);
         int n = 0;
         try {
             while (c.moveToNext()) {
@@ -208,6 +208,7 @@ final class ApkgImporter {
                 st.bindLong(2, c.getLong(1));
                 st.bindString(3, c.isNull(2) ? "" : c.getString(2));
                 st.bindString(4, c.isNull(3) ? "" : c.getString(3));
+                if (c.isNull(4)) st.bindNull(5); else st.bindString(5, c.getString(4));
                 st.executeInsert();
                 n++;
             }

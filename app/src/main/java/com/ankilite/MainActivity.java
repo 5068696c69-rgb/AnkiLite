@@ -27,9 +27,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int REQ_IMPORT = 1, REQ_CATALOG = 2;
+    private static final int REQ_IMPORT = 1, REQ_CATALOG = 2, REQ_EXPORT = 3, REQ_BACKUP = 4, REQ_RESTORE = 5;
     private static final int MENU_IMPORT = 1, MENU_SETTINGS = 2, MENU_SAMPLE = 3, MENU_DOWNLOAD = 4,
-            MENU_CATALOG = 5, MENU_BROWSE = 6, MENU_STATS = 7;
+            MENU_CATALOG = 5, MENU_BROWSE = 6, MENU_STATS = 7, MENU_BACKUP = 8;
+
+    /** Long-running work with a progress dialog; returns the message shown when done. */
+    interface Job { String run(ApkgImporter.Progress pr) throws Exception; }
+
+    // choices made before the system file picker opens
+    private String exportIn;
+    private boolean exportSchedule = true, exportMedia = true, backupMedia = true;
 
     static final class DeckRow {
         long id;
@@ -154,6 +161,7 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_BROWSE, 3, "Browse cards");
         menu.add(0, MENU_STATS, 3, "Statistics");
         menu.add(0, MENU_SAMPLE, 4, "Add sample deck");
+        menu.add(0, MENU_BACKUP, 4, "Backup & export");
         menu.add(0, MENU_SETTINGS, 5, "Settings");
         return true;
     }
@@ -169,6 +177,7 @@ public class MainActivity extends Activity {
         if (item.getItemId() == MENU_STATS) { stats(0, null); return true; }
         if (item.getItemId() == MENU_DOWNLOAD) { askDownload(null); return true; }
         if (item.getItemId() == MENU_SAMPLE) { confirmSample(); return true; }
+        if (item.getItemId() == MENU_BACKUP) { backupMenu(); return true; }
         if (item.getItemId() == MENU_SETTINGS) { startActivity(new Intent(this, SettingsActivity.class)); return true; }
         return super.onOptionsItemSelected(item);
     }
@@ -192,6 +201,9 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == REQ_IMPORT && res == RESULT_OK && data != null && data.getData() != null) {
             startImport(data.getData());
+        } else if ((req == REQ_EXPORT || req == REQ_BACKUP || req == REQ_RESTORE)
+                && res == RESULT_OK && data != null && data.getData() != null) {
+            fileResult(req, data.getData());
         } else if (req == REQ_CATALOG && res == RESULT_OK && data != null
                 && data.getStringExtra(CatalogActivity.EXTRA_URL) != null) {
             startImport(null, data.getStringExtra(CatalogActivity.EXTRA_URL));
@@ -311,13 +323,157 @@ public class MainActivity extends Activity {
     }
 
     private void deckActions(final DeckRow r) {
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        labels.add("Browse cards"); actions.add(new Runnable() { public void run() { browse(r.id, r.name); } });
+        labels.add("Statistics"); actions.add(new Runnable() { public void run() { stats(r.id, r.name); } });
+        labels.add("Export deck (.apkg)"); actions.add(new Runnable() { public void run() {
+            SQLiteDatabase db = Db.get(MainActivity.this).getReadableDatabase();
+            askExport(Repo.deckClause(db, r.id, r.name), r.name.replace("::", " - "), false);
+        } });
+        labels.add("Delete deck"); actions.add(new Runnable() { public void run() { confirmDelete(r); } });
         new AlertDialog.Builder(this).setTitle(r.name)
-                .setItems(new String[]{"Browse cards", "Statistics", "Delete deck"}, new android.content.DialogInterface.OnClickListener() {
+                .setItems(labels.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) { actions.get(w).run(); }
+                }).show();
+    }
+
+    // ---------- backup, restore, export ----------
+
+    private void backupMenu() {
+        new AlertDialog.Builder(this).setTitle("Backup & export")
+                .setItems(new String[]{"Create backup", "Restore a backup", "Export all decks (.colpkg)"},
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                if (w == 0) askBackup();
+                                else if (w == 1) confirmRestore();
+                                else askExport(null, "AnkiLite collection", true);
+                            }
+                        }).show();
+    }
+
+    private void askBackup() {
+        final boolean[] on = {true};
+        new AlertDialog.Builder(this).setTitle("Create backup")
+                .setMultiChoiceItems(new String[]{"Include media files (pictures and audio; can be large)"}, on,
+                        new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w, boolean c) { on[w] = c; }
+                        })
+                .setPositiveButton("Choose where to save", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int w) {
-                        if (w == 0) browse(r.id, r.name); else if (w == 1) stats(r.id, r.name); else confirmDelete(r);
+                        backupMedia = on[0];
+                        String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+                        createDocument(REQ_BACKUP, "application/zip", "AnkiLite backup " + date + ".zip");
                     }
-                }).show();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmRestore() {
+        new AlertDialog.Builder(this).setTitle("Restore a backup?")
+                .setMessage("All decks, progress and settings in AnkiLite are replaced by the backup. "
+                        + "Make a backup of the current state first if you might want it back.")
+                .setPositiveButton("Choose backup", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("*/*");
+                        startActivityForResult(i, REQ_RESTORE);
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** in = deck clause, or null for all decks (.colpkg). */
+    private void askExport(final String in, final String name, final boolean all) {
+        final boolean[] on = {true, true};
+        new AlertDialog.Builder(this).setTitle(all ? "Export all decks" : "Export \"" + name + "\"")
+                .setMultiChoiceItems(new String[]{"Include progress and review history", "Include media files"}, on,
+                        new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w, boolean c) { on[w] = c; }
+                        })
+                .setPositiveButton("Choose where to save", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        exportIn = in; exportSchedule = on[0]; exportMedia = on[1];
+                        createDocument(REQ_EXPORT, "application/octet-stream", name + (all ? ".colpkg" : ".apkg"));
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void createDocument(int req, String type, String fileName) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(type);
+        i.putExtra(Intent.EXTRA_TITLE, fileName.replaceAll("[\\\\/:*?\"<>|]", "_"));
+        try {
+            startActivityForResult(i, req);
+        } catch (ActivityNotFoundException e) {
+            new AlertDialog.Builder(this).setMessage("This phone has no file picker for saving files.")
+                    .setPositiveButton("OK", null).show();
+        }
+    }
+
+    private void fileResult(final int req, final Uri uri) {
+        final android.content.Context app = getApplicationContext();
+        runJob(req == REQ_RESTORE ? "Restoring…" : req == REQ_BACKUP ? "Creating backup…" : "Exporting…", new Job() {
+            @Override
+            public String run(ApkgImporter.Progress pr) throws Exception {
+                if (req == REQ_RESTORE) {
+                    java.io.InputStream in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new java.io.IOException("Could not open the file.");
+                    try { return Backup.restore(app, in, pr); } finally { in.close(); }
+                }
+                java.io.OutputStream out = getContentResolver().openOutputStream(uri, "w");
+                if (out == null) throw new java.io.IOException("Could not write the file.");
+                try {
+                    return req == REQ_BACKUP ? Backup.create(app, out, backupMedia, pr)
+                            : Exporter.export(app, out, exportIn, exportSchedule, exportMedia, pr);
+                } finally { out.close(); }
+            }
+        });
+    }
+
+    private void runJob(String start, final Job job) {
+        if (importing) return;
+        importing = true;
+        final ProgressDialog pd = new ProgressDialog(this);
+        pd.setMessage(start);
+        pd.setCancelable(false);
+        pd.show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                try {
+                    msg = job.run(new ApkgImporter.Progress() {
+                        @Override
+                        public void on(final String m) {
+                            runOnUiThread(new Runnable() { public void run() { pd.setMessage(m); } });
+                        }
+                    });
+                } catch (Throwable t) {
+                    msg = "Failed:\n" + (t.getMessage() != null ? t.getMessage() : t.toString());
+                }
+                final String result = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        importing = false;
+                        try { pd.dismiss(); } catch (Exception ignored) { }
+                        new AlertDialog.Builder(MainActivity.this).setMessage(result).setPositiveButton("OK", null).show();
+                        refresh();
+                    }
+                });
+            }
+        }).start();
     }
 
     private void confirmSample() {
