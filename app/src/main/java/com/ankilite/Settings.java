@@ -38,16 +38,51 @@ final class Settings {
         return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
 
-    static void load(Context c) {
+    /** Settings that a deck can override (Deck options); the rest are app-wide. */
+    static final String[] PER_DECK = {NEW_PER_DAY, REV_PER_DAY, LEARN_STEPS, GRAD_IVL, EASY_IVL, RELEARN_MIN, MAX_IVL,
+            NEW_ORDER, RETENTION, BURY_NEW, BURY_REVIEW, LEECH_THRESHOLD, LEECH_ACTION};
+
+    /** Preference key of a deck's own value for a setting. */
+    static String deckKey(long did, String key) { return "d" + did + "." + key; }
+
+    static boolean hasDeckOptions(Context c, long did) {
         SharedPreferences p = prefs(c);
-        newPerDay = p.getInt(NEW_PER_DAY, 20);
-        revPerDay = p.getInt(REV_PER_DAY, 200);
-        learnSteps = parseSteps(p.getString(LEARN_STEPS, DEFAULT_STEPS));
-        gradIvl = p.getInt(GRAD_IVL, 1);
-        easyIvl = p.getInt(EASY_IVL, 4);
-        relearn = p.getInt(RELEARN_MIN, 10) * Sched.MIN;
-        maxIvl = p.getInt(MAX_IVL, 36500);
-        randomNew = p.getInt(NEW_ORDER, 0) == 1;
+        for (String k : PER_DECK) if (p.contains(deckKey(did, k))) return true;
+        return false;
+    }
+
+    static void clearDeckOptions(Context c, long did) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        for (String k : PER_DECK) e.remove(deckKey(did, k));
+        e.apply();
+    }
+
+    // a deck's own value if it has one, else the app-wide value
+    private static int i(SharedPreferences p, long did, String k, int def) {
+        return did != 0 && p.contains(deckKey(did, k)) ? p.getInt(deckKey(did, k), def) : p.getInt(k, def);
+    }
+    private static boolean b(SharedPreferences p, long did, String k, boolean def) {
+        return did != 0 && p.contains(deckKey(did, k)) ? p.getBoolean(deckKey(did, k), def) : p.getBoolean(k, def);
+    }
+    private static String s(SharedPreferences p, long did, String k, String def) {
+        return did != 0 && p.contains(deckKey(did, k)) ? p.getString(deckKey(did, k), def) : p.getString(k, def);
+    }
+
+    static void load(Context c) {
+        load(c, 0);
+    }
+
+    /** Loads the settings as they apply to one deck (did = 0: app-wide values only). */
+    static void load(Context c, long did) {
+        SharedPreferences p = prefs(c);
+        newPerDay = i(p, did, NEW_PER_DAY, 20);
+        revPerDay = i(p, did, REV_PER_DAY, 200);
+        learnSteps = parseSteps(s(p, did, LEARN_STEPS, DEFAULT_STEPS));
+        gradIvl = i(p, did, GRAD_IVL, 1);
+        easyIvl = i(p, did, EASY_IVL, 4);
+        relearn = i(p, did, RELEARN_MIN, 10) * Sched.MIN;
+        maxIvl = i(p, did, MAX_IVL, 36500);
+        randomNew = i(p, did, NEW_ORDER, 0) == 1;
         dayStartHour = p.getInt(DAY_START, 4);
         learnAheadMin = p.getInt(LEARN_AHEAD, 20);
         night = p.getBoolean(NIGHT, false);
@@ -55,14 +90,14 @@ final class Settings {
         autoplay = p.getBoolean(AUTOPLAY, true);
         keepScreenOn = p.getBoolean(SCREEN_ON, false);
         catalogUrl = p.getString(CATALOG, DEFAULT_CATALOG);
-        buryNew = p.getBoolean(BURY_NEW, true);
-        buryReview = p.getBoolean(BURY_REVIEW, true);
-        leechThreshold = p.getInt(LEECH_THRESHOLD, 8);
-        leechSuspend = p.getInt(LEECH_ACTION, 0) == 0;
+        buryNew = b(p, did, BURY_NEW, true);
+        buryReview = b(p, did, BURY_REVIEW, true);
+        leechThreshold = i(p, did, LEECH_THRESHOLD, 8);
+        leechSuspend = i(p, did, LEECH_ACTION, 0) == 0;
         fsrs = p.getInt(SCHEDULER, 0) == 1;
         swipe = p.getBoolean(SWIPE, true);
         volumeKeys = p.getBoolean(VOLUME_KEYS, false);
-        retention = Math.max(70, Math.min(99, p.getInt(RETENTION, 90))) / 100.0;
+        retention = Math.max(70, Math.min(99, i(p, did, RETENTION, 90))) / 100.0;
     }
 
     /** "1 10 1h 1d" -> minutes, hours or days; returns null if nothing valid. */

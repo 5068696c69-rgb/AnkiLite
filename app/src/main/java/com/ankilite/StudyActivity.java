@@ -76,6 +76,8 @@ public class StudyActivity extends Activity {
     private static final int MAX_UNDO = 50;
     private final ArrayDeque<UndoEntry> undo = new ArrayDeque<>();
     private long forcedCid;         // show this card next (the one just undone)
+    private ArrayDeque<Long> custom; // custom study session: the cards still to go
+    private String customTitle;
     private String frontHtml;
     private String css;
     private List<String> frontSounds = new ArrayList<>();
@@ -99,10 +101,17 @@ public class StudyActivity extends Activity {
         previewCid = getIntent().getLongExtra("previewCid", 0);
         String name = getIntent().getStringExtra("name");
         setTitle(name);
+        long[] ids = getIntent().getLongArrayExtra("customIds");
+        if (ids != null) {
+            custom = new ArrayDeque<>();
+            for (long id : ids) custom.add(id);
+            customTitle = getIntent().getStringExtra("customTitle");
+            setTitle(customTitle + ": " + name);
+        }
         in = Repo.deckClause(db, did, name);
         mediaDir = Db.mediaDir(this);
         baseUrl = "file://" + mediaDir.getAbsolutePath() + "/";
-        Settings.load(this);
+        Settings.load(this, did); // this deck's options
         if (Settings.keepScreenOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         LinearLayout root = new LinearLayout(this);
@@ -204,6 +213,10 @@ public class StudyActivity extends Activity {
     }
 
     private void updateStatus(long now) {
+        if (custom != null) {
+            status.setText(customTitle + ": " + custom.size() + " cards to go");
+            return;
+        }
         int[] c = Repo.counts(db, in, newRemaining(now), revRemaining(now), Sched.dayStart(now) + Sched.DAY);
         status.setText("New " + c[0] + "   Learn " + c[1] + "   Due " + c[2]);
     }
@@ -230,6 +243,7 @@ public class StudyActivity extends Activity {
         long now = System.currentTimeMillis();
         updateStatus(now);
         if (forcedCid != 0) { card = Repo.byId(db, forcedCid); forcedCid = 0; }
+        else if (custom != null) { card = null; while (card == null && !custom.isEmpty()) card = Repo.byId(db, custom.poll()); }
         else card = Repo.next(db, in, newRemaining(now), revRemaining(now), now, Sched.dayStart(now) + Sched.DAY);
         easeBar.setVisibility(View.GONE);
         if (card == null) {
@@ -308,6 +322,10 @@ public class StudyActivity extends Activity {
         if (card.st.type == Sched.REVIEW) Settings.incRevDone(this, did, day);
         undo.push(u);
         while (undo.size() > MAX_UNDO) undo.removeLast();
+        // custom session: cards still in (re)learning come back later in the session
+        if (custom != null && (after.type == Sched.LEARNING || after.type == Sched.RELEARNING) && !u.leechSuspended) {
+            custom.add(card.id);
+        }
         invalidateOptionsMenu();
         showQuestion();
     }
@@ -349,6 +367,7 @@ public class StudyActivity extends Activity {
         } finally { db.endTransaction(); }
         if (u.card.st.type == Sched.REVIEW) Settings.decRevDone(this, did, u.day);
         forcedCid = u.card.id;
+        if (custom != null) custom.removeLastOccurrence(u.card.id);
         invalidateOptionsMenu();
         Toast.makeText(this, "Undid \"" + u.label + "\"", Toast.LENGTH_SHORT).show();
         showQuestion();

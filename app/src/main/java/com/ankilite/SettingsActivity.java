@@ -34,6 +34,7 @@ public class SettingsActivity extends Activity {
     }
 
     private final List<Item> items = new ArrayList<>();
+    private long did;          // != 0: options of one deck (overrides of the app-wide settings)
     private SharedPreferences prefs;
     private BaseAdapter adapter;
 
@@ -58,7 +59,8 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        setTitle("Settings");
+        did = getIntent().getLongExtra("did", 0);
+        setTitle(did == 0 ? "Settings" : "Deck options: " + getIntent().getStringExtra("name"));
         prefs = Settings.prefs(this);
 
         header("Daily limits (per deck)");
@@ -123,7 +125,84 @@ public class SettingsActivity extends Activity {
             @Override
             public void onItemClick(AdapterView<?> a, View v, int p, long id) { edit(items.get(p)); }
         });
+        if (did != 0) {
+            keepPerDeckOnly();
+            TextView note = new TextView(this);
+            note.setText("These apply when you study this deck. Values marked \"app-wide\" follow Settings; "
+                    + "long-press an option to make it follow Settings again.");
+            note.setPadding(dp(16), dp(12), dp(16), dp(4));
+            list.addHeaderView(note, null, false);
+            list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                @Override
+                public void onItemClick(AdapterView<?> a, View v, int p, long id) { edit(items.get(p - 1)); }
+            });
+            final AdapterView.OnItemLongClickListener reset = new AdapterView.OnItemLongClickListener() {
+                @Override
+                public boolean onItemLongClick(AdapterView<?> a, View v, int p, long id) {
+                    if (p == 0) return false;
+                    Item it = items.get(p - 1);
+                    if (it.kind == HEADER) return false;
+                    prefs.edit().remove(k(it)).apply();
+                    adapter.notifyDataSetChanged();
+                    Toast.makeText(SettingsActivity.this, it.title + ": follows Settings again", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+            };
+            list.setOnItemLongClickListener(reset);
+        }
         setContentView(list);
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(android.view.Menu menu) {
+        if (did != 0) menu.add(0, 1, 0, "Reset all to app-wide settings");
+        return did != 0;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        if (item.getItemId() == 1) {
+            Settings.clearDeckOptions(this, did);
+            adapter.notifyDataSetChanged();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    /** Deck mode: only the options a deck can override, without empty section headers. */
+    private void keepPerDeckOnly() {
+        java.util.Set<String> per = new java.util.HashSet<>(java.util.Arrays.asList(Settings.PER_DECK));
+        List<Item> kept = new ArrayList<>();
+        Item header = null;
+        for (Item it : items) {
+            if (it.kind == HEADER) { header = it; continue; }
+            if (!per.contains(it.key)) continue;
+            if (header != null) { kept.add(header); header = null; }
+            kept.add(it);
+        }
+        items.clear();
+        items.addAll(kept);
+    }
+
+    // ---------- values: in deck mode a deck's own value, else the app-wide one ----------
+
+    private String k(Item it) { return did == 0 ? it.key : Settings.deckKey(did, it.key); }
+
+    private boolean own(Item it) { return did != 0 && prefs.contains(k(it)); }
+
+    private int getInt(Item it) {
+        int global = prefs.getInt(it.key, it.def);
+        return own(it) ? prefs.getInt(k(it), global) : global;
+    }
+
+    private boolean getBool(Item it) {
+        boolean global = prefs.getBoolean(it.key, it.defBool);
+        return own(it) ? prefs.getBoolean(k(it), global) : global;
+    }
+
+    private String getStr(Item it, String def) {
+        String global = prefs.getString(it.key, def);
+        return own(it) ? prefs.getString(k(it), global) : global;
     }
 
     private int dp(int v) {
@@ -159,7 +238,7 @@ public class SettingsActivity extends Activity {
         r.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
         if (it.kind == BOOL) {
             CheckBox cb = new CheckBox(this);
-            cb.setChecked(prefs.getBoolean(it.key, it.defBool));
+            cb.setChecked(getBool(it));
             cb.setClickable(false);
             cb.setFocusable(false);
             r.addView(cb);
@@ -168,18 +247,25 @@ public class SettingsActivity extends Activity {
     }
 
     private String summary(Item it) {
+        String s = summaryValue(it);
+        if (did == 0 || it.kind == HEADER) return s;
+        String tag = own(it) ? "this deck" : "app-wide";
+        return s == null ? tag : s + "   (" + tag + ")";
+    }
+
+    private String summaryValue(Item it) {
         switch (it.kind) {
             case INT: {
-                int v = prefs.getInt(it.key, it.def);
+                int v = getInt(it);
                 return v + (it.unit.isEmpty() ? "" : it.unit.equals("%") ? "%" : " " + it.unit);
             }
-            case STEPS: return prefs.getString(it.key, Settings.DEFAULT_STEPS);
+            case STEPS: return getStr(it, Settings.DEFAULT_STEPS);
             case LINK: {
-                String v = prefs.getString(it.key, Settings.DEFAULT_CATALOG);
+                String v = getStr(it, Settings.DEFAULT_CATALOG);
                 return v.equals(Settings.DEFAULT_CATALOG) ? "Default list" : v;
             }
             case CHOICE: {
-                int v = prefs.getInt(it.key, it.def);
+                int v = getInt(it);
                 return it.choices[Math.max(0, Math.min(v, it.choices.length - 1))];
             }
             default: return it.help;
@@ -188,16 +274,16 @@ public class SettingsActivity extends Activity {
 
     private void edit(final Item it) {
         if (it.kind == BOOL) {
-            prefs.edit().putBoolean(it.key, !prefs.getBoolean(it.key, it.defBool)).apply();
+            prefs.edit().putBoolean(k(it), !getBool(it)).apply();
             adapter.notifyDataSetChanged();
             return;
         }
         if (it.kind == CHOICE) {
             new AlertDialog.Builder(this).setTitle(it.title)
-                    .setSingleChoiceItems(it.choices, prefs.getInt(it.key, it.def), new DialogInterface.OnClickListener() {
+                    .setSingleChoiceItems(it.choices, getInt(it), new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface d, int w) {
-                            prefs.edit().putInt(it.key, w).apply();
+                            prefs.edit().putInt(k(it), w).apply();
                             adapter.notifyDataSetChanged();
                             d.dismiss();
                         }
@@ -207,13 +293,13 @@ public class SettingsActivity extends Activity {
         final EditText et = new EditText(this);
         if (it.kind == INT) {
             et.setInputType(InputType.TYPE_CLASS_NUMBER);
-            et.setText(String.valueOf(prefs.getInt(it.key, it.def)));
+            et.setText(String.valueOf(getInt(it)));
         } else if (it.kind == LINK) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            et.setText(prefs.getString(it.key, Settings.DEFAULT_CATALOG));
+            et.setText(getStr(it, Settings.DEFAULT_CATALOG));
         } else {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            et.setText(prefs.getString(it.key, Settings.DEFAULT_STEPS));
+            et.setText(getStr(it, Settings.DEFAULT_STEPS));
         }
         et.setSelection(et.getText().length());
         LinearLayout box = new LinearLayout(this);
@@ -233,17 +319,17 @@ public class SettingsActivity extends Activity {
                         if (it.kind == INT) {
                             try {
                                 int n = Integer.parseInt(s);
-                                prefs.edit().putInt(it.key, Math.max(it.min, Math.min(it.max, n))).apply();
+                                prefs.edit().putInt(k(it), Math.max(it.min, Math.min(it.max, n))).apply();
                             } catch (NumberFormatException e) {
                                 Toast.makeText(SettingsActivity.this, "Not a number", Toast.LENGTH_SHORT).show();
                             }
                         } else if (it.kind == LINK) {
-                            if (s.isEmpty()) prefs.edit().remove(it.key).apply();
-                            else if (s.matches("(?i)https?://\\S+")) prefs.edit().putString(it.key, s).apply();
+                            if (s.isEmpty()) prefs.edit().remove(k(it)).apply();
+                            else if (s.matches("(?i)https?://\\S+")) prefs.edit().putString(k(it), s).apply();
                             else Toast.makeText(SettingsActivity.this, "Enter a link starting with https://",
                                     Toast.LENGTH_LONG).show();
                         } else if (Settings.validSteps(s)) {
-                            prefs.edit().putString(it.key, s.replaceAll("[\\s,]+", " ")).apply();
+                            prefs.edit().putString(k(it), s.replaceAll("[\\s,]+", " ")).apply();
                         } else {
                             Toast.makeText(SettingsActivity.this, "Use numbers like \"1 10\" or \"10m 1h 1d\"",
                                     Toast.LENGTH_LONG).show();

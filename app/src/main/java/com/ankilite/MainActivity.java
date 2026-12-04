@@ -144,11 +144,13 @@ public class MainActivity extends Activity {
                 r.id = c.getLong(0);
                 r.name = c.getString(1);
                 String in = Repo.deckClause(db, r.id, r.name);
+                Settings.load(this, r.id); // the deck's own limits
                 r.counts = Repo.counts(db, in, Settings.newPerDay - Repo.newDoneToday(db, r.id, day),
                         Settings.revPerDay - Settings.revDoneToday(this, r.id, day), dayEnd);
                 if (r.counts[3] > 0) rows.add(r);
             }
         } finally { c.close(); }
+        Settings.load(this);
         adapter.notifyDataSetChanged();
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -327,6 +329,16 @@ public class MainActivity extends Activity {
         final List<Runnable> actions = new ArrayList<>();
         labels.add("Browse cards"); actions.add(new Runnable() { public void run() { browse(r.id, r.name); } });
         labels.add("Statistics"); actions.add(new Runnable() { public void run() { stats(r.id, r.name); } });
+        labels.add("Custom study"); actions.add(new Runnable() { public void run() {
+            CustomStudy.show(MainActivity.this, r.id, r.name, new Runnable() { public void run() { refresh(); } });
+        } });
+        labels.add(Settings.hasDeckOptions(this, r.id) ? "Deck options (customized)" : "Deck options");
+        actions.add(new Runnable() { public void run() {
+            Intent i = new Intent(MainActivity.this, SettingsActivity.class);
+            i.putExtra("did", r.id);
+            i.putExtra("name", r.name);
+            startActivity(i);
+        } });
         labels.add("Export deck (.apkg)"); actions.add(new Runnable() { public void run() {
             SQLiteDatabase db = Db.get(MainActivity.this).getReadableDatabase();
             askExport(Repo.deckClause(db, r.id, r.name), r.name.replace("::", " - "), false);
