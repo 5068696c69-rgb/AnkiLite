@@ -103,6 +103,10 @@ public class SettingsActivity extends Activity {
         toggle(Settings.VOLUME_KEYS, "Volume keys answer", false,
                 "Volume down: show answer, then Good. Volume up: Again.");
 
+        header("Reminder");
+        toggle(Settings.REMINDER, "Daily reminder", false, "A notification when cards are due.");
+        number(Settings.REMINDER_HOUR, "Reminder time", "o'clock", 18, 0, 23, "Hour of the day (0–23).");
+
         header("Downloads");
         Item link = new Item(); link.kind = LINK; link.key = Settings.CATALOG; link.title = "Deck list address";
         link.help = "Where \"Get decks\" loads its list from (a JSON file). Leave empty for the default list.";
@@ -151,6 +155,12 @@ public class SettingsActivity extends Activity {
             list.setOnItemLongClickListener(reset);
         }
         setContentView(list);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (did == 0) Reminders.schedule(this); // apply reminder changes
     }
 
     @Override

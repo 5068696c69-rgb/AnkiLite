@@ -618,6 +618,7 @@ public class StudyActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopAudio();
+        Reminders.updateWidgets(this);
     }
 
     @Override

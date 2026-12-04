@@ -47,6 +47,8 @@ public class MainActivity extends Activity {
     private final List<DeckRow> rows = new ArrayList<>();
     private ArrayAdapter<DeckRow> adapter;
     private TextView empty;
+    private android.widget.EditText search;
+    private int deckCount;
     private boolean importing;
 
     @Override
@@ -61,6 +63,21 @@ public class MainActivity extends Activity {
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(40, 120, 40, 40);
         root.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+
+        // deck name filter, shown once there are more than a handful of decks
+        search = new android.widget.EditText(this);
+        search.setHint("Search decks");
+        search.setSingleLine(true);
+        search.setVisibility(View.GONE);
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) { refresh(); }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        int m = (int) (8 * getResources().getDisplayMetrics().density);
+        slp.setMargins(m, m, m, 0);
+        root.addView(search, slp);
 
         ListView list = new ListView(this);
         adapter = new ArrayAdapter<DeckRow>(this, android.R.layout.simple_list_item_2, android.R.id.text1, rows) {
@@ -137,6 +154,8 @@ public class MainActivity extends Activity {
         long dayEnd = Sched.dayStart(now) + Sched.DAY;
         int day = Sched.dayKey(now);
         rows.clear();
+        deckCount = 0;
+        String filter = search == null ? "" : BrowserActivity.fold(search.getText().toString().trim());
         Cursor c = db.rawQuery("SELECT id, name FROM decks ORDER BY name", null);
         try {
             while (c.moveToNext()) {
@@ -147,12 +166,20 @@ public class MainActivity extends Activity {
                 Settings.load(this, r.id); // the deck's own limits
                 r.counts = Repo.counts(db, in, Settings.newPerDay - Repo.newDoneToday(db, r.id, day),
                         Settings.revPerDay - Settings.revDoneToday(this, r.id, day), dayEnd);
-                if (r.counts[3] > 0) rows.add(r);
+                if (r.counts[3] == 0) continue;
+                deckCount++;
+                if (filter.isEmpty() || BrowserActivity.fold(r.name).contains(filter)) rows.add(r);
             }
         } finally { c.close(); }
         Settings.load(this);
         adapter.notifyDataSetChanged();
+        boolean searching = search.getText().length() > 0;
+        search.setVisibility(deckCount > 6 || searching ? View.VISIBLE : View.GONE);
+        empty.setText(deckCount == 0
+                ? "No decks yet.\n\nTap ⋮ (top right) → Import .apkg, Get decks or Add cards,\nor open an .apkg file with AnkiLite."
+                : "No deck matches \"" + search.getText() + "\".");
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+        Reminders.updateWidgets(this);
     }
 
     @Override

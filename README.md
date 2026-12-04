@@ -7,54 +7,66 @@ It does **not** use any modern web code. Cards are rendered as plain HTML by Jav
 so it works where AnkiDroid shows "WebView outdated".
 
 ## What works
-- Import `.apkg` and `.colpkg` from current Anki desktop/AnkiDroid/AnkiWeb, in every format:
-  - modern `collection.anki21b` (zstd-compressed, schema 18), zstd-compressed media
-  - legacy `collection.anki21` / `collection.anki2`
-- Basic, reversed, "type in" (shown as a normal card), cloze (incl. hints and nested clozes),
-  custom note types with your deck's own CSS and templates, conditionals `{{#Field}}` / `{{^Field}}`
-- Images, audio (`[sound:...]` autoplay + replay buttons), `hint:`, `furigana:`, `kana:`, `kanji:` filters
-- Scripts inside card templates (runs on your WebView)
-- Subdecks (studying a parent includes its children)
-- Spaced repetition (SM-2, like Anki's classic scheduler): Again / Hard / Good / Easy,
-  with adjustable learning steps and intervals
-- Settings (menu → Settings): new cards and reviews per day, learning steps, graduating/easy
-  interval, relearning step, maximum interval, new card order, next day starts at, learn ahead
-  limit, night mode, card text size, audio autoplay, keep screen on
-- Undo (top right while studying): takes back the last answers, one at a time (up to 50),
-  restoring the card, its history entry and the daily counts
-- Re-importing an updated deck updates the notes and keeps your progress
-- Download a deck from a link (menu → Download deck, or share a link to AnkiLite);
-  Google Drive, Dropbox and GitHub share links are converted to direct downloads
-- Get decks (menu → Get decks): a list of ready-made decks to download with one tap
-- Card browser (menu → Browse cards, or long-press a deck → Browse cards): search cards
-  (ignores case and stress marks), filter by new/learning/due/review/suspended, tap to preview,
-  long-press to suspend/unsuspend or reset a card to new
-- Statistics (menu → Statistics, or long-press a deck → Statistics): today's cards, time,
-  correct answers and study streak; due reviews per day; reviews done per day; card counts
-  (new/learning/young/mature/suspended); answer buttons. Charts can be shown as tables.
-  History is recorded from this version on.
-- Long-press a deck to browse, see statistics, or delete it
-- A built-in sample deck (added on first launch; menu → Add sample deck to reset it) with basic,
-  reversed, cloze, furigana, hint, image and sound cards for checking how cards render
 
-## Not (yet) supported
+**Decks and cards**
+- Import `.apkg` and `.colpkg` from Anki desktop, AnkiDroid and AnkiWeb, in every format
+  (modern `collection.anki21b` with zstd, and legacy `collection.anki21` / `.anki2`), including
+  your progress (due dates, intervals, suspended cards, FSRS state) and review history.
+  Re-importing an updated deck updates the notes and keeps your AnkiLite progress.
+- Get decks (menu): ready-made decks from a list; Download deck from link (menu, or share a
+  link to AnkiLite) with Google Drive, Dropbox and GitHub share links converted automatically.
+- Add cards (menu, or long-press a deck): Basic, Basic (and reversed), Cloze or any imported note
+  type; edit a note from the study screen (menu → Edit note) or the browser; tags.
+- Card browser: search (ignores case and stress marks; `tag:name`, `tag:prefix*`), filter by
+  state, preview, edit, suspend, reset.
+- A built-in sample deck (menu → Add sample deck) for checking how cards render.
+
+**Cards render like Anki**
+- Your deck's own templates and CSS, cloze (hints, nested), conditionals, `hint:`, `furigana:`,
+  `kana:`, `kanji:`, images, audio with replay buttons, scripts in templates
+- `{{tts lang:Field}}` read aloud with Android text-to-speech
+- `{{type:Field}}` / `{{type:cloze:Field}}`: type the answer, then see it compared letter by letter
+
+**Studying**
+- SM-2 (Anki's classic scheduler) or FSRS with a desired retention
+- Swipe sideways to show the answer, then left = Again, right = Good; optional volume keys
+- Undo (top right) for up to 50 answers
+- Related cards (e.g. the reverse card) are buried until tomorrow; leeches are tagged and suspended
+- Custom study (long-press a deck): more new cards or reviews today, forgotten cards, review ahead,
+  cards with chosen tags
+- Deck options (long-press a deck) override daily limits and scheduling per deck
+- Subdecks: studying a parent includes its children
+
+**Everything else**
+- Statistics (menu, or long-press a deck): today, streak, due forecast, reviews per day,
+  card counts, answer buttons; each chart also as a table
+- Backup & export (menu): full backup to a `.zip` and restore; export a deck as `.apkg`
+  (long-press it) or everything as `.colpkg`, for Anki or AnkiDroid
+- Daily reminder notification; home-screen widget with the cards due today
+- Settings: limits, learning steps, intervals, scheduler, night mode, text size, audio, and more
+
+## Not supported
 - AnkiWeb sync, and downloading straight from AnkiWeb shared-deck pages
   (download in the browser, then open the file with AnkiLite)
-- FSRS, image occlusion, MathJax/LaTeX, typing the answer, editing cards
+- Image occlusion, MathJax/LaTeX
 
-## How to get the APK (no PC needed)
-1. Create a free account on github.com (works in the phone browser).
-2. Create a new repository, e.g. `AnkiLite` (Public).
-3. Upload all files of this project, keeping the folders
-   (on a PC: drag the unzipped folder into "Add file → Upload files";
-   the `.github` folder must be included).
-4. Open the **Actions** tab → "Build APK" runs automatically (about 5 minutes).
-5. Open **Releases** (right side of the repo page) → download `AnkiLite.apk`
-   on the phone → install (allow "unknown sources").
+## Getting the APK
+- **Releases** (right side of the repository page) has the latest version: download
+  `AnkiLite.apk` on the phone and install it (allow "unknown sources").
+- Every push also builds the APK: Actions → the run → Artifacts → `AnkiLite-apk`.
+- To publish a new release: `git tag v1.1 && git push --tags`, or Actions → Build AnkiLite APK →
+  Run workflow with "Publish a release" ticked.
+
+### Signing (so updates install over the old version)
+Android only updates an app when the new APK is signed with the same key as the installed one.
+The workflow signs with the key stored in three repository secrets (Settings → Secrets and
+variables → Actions): `ANKILITE_KEYSTORE` (the `.jks` file, base64), `ANKILITE_KEYSTORE_PASSWORD`
+and `ANKILITE_KEY_ALIAS`. Without them, each build gets a throwaway key and can't update an
+installed copy. **Keep a copy of the keystore and password somewhere safe**: if they are lost, the
+next version can only be installed after uninstalling, which deletes the app's data (make a backup first).
 
 ## Build locally instead
-Android Studio, or: JDK 17 + Android SDK, then `gradle assembleDebug`.
-APK: `app/build/outputs/apk/debug/app-debug.apk`.
+JDK 17 + Android SDK, then `gradle assembleRelease` (or `assembleDebug`).
 
 ## The "Get decks" list
 The app loads a JSON file (default: `catalog/decks.json` in this repository; change it in

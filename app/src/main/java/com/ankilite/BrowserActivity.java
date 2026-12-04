@@ -190,7 +190,7 @@ public class BrowserActivity extends Activity {
         return s.replaceAll("\\s+", " ").trim();
     }
 
-    private static String fold(String s) {
+    static String fold(String s) {
         return MARKS.matcher(Normalizer.normalize(s, Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);
     }
 

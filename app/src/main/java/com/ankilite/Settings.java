@@ -16,7 +16,8 @@ final class Settings {
             NIGHT = "nightMode", TEXT_ZOOM = "textZoom", AUTOPLAY = "autoplay", SCREEN_ON = "keepScreenOn",
             CATALOG = "catalogUrl", BURY_NEW = "buryNew", BURY_REVIEW = "buryReview",
             LEECH_THRESHOLD = "leechThreshold", LEECH_ACTION = "leechAction",
-            SCHEDULER = "scheduler", RETENTION = "retention", SWIPE = "swipe", VOLUME_KEYS = "volumeKeys";
+            SCHEDULER = "scheduler", RETENTION = "retention", SWIPE = "swipe", VOLUME_KEYS = "volumeKeys",
+            REMINDER = "reminder", REMINDER_HOUR = "reminderHour";
 
     static final String DEFAULT_STEPS = "1 10";
     /** The deck list shipped with the app; anyone can host their own (see README). */
@@ -32,7 +33,8 @@ final class Settings {
     static boolean buryNew, buryReview, fsrs, leechSuspend;
     static int leechThreshold;
     static double retention; // FSRS desired retention, 0.70–0.99
-    static boolean swipe, volumeKeys;
+    static boolean swipe, volumeKeys, reminder;
+    static int reminderHour;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -97,6 +99,8 @@ final class Settings {
         fsrs = p.getInt(SCHEDULER, 0) == 1;
         swipe = p.getBoolean(SWIPE, true);
         volumeKeys = p.getBoolean(VOLUME_KEYS, false);
+        reminder = p.getBoolean(REMINDER, false);
+        reminderHour = p.getInt(REMINDER_HOUR, 18);
         retention = Math.max(70, Math.min(99, i(p, did, RETENTION, 90))) / 100.0;
     }
 
