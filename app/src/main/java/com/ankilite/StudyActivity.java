@@ -6,7 +6,12 @@ import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Color;
 import android.media.MediaPlayer;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.view.GestureDetector;
+import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.MotionEvent;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.Toast;
@@ -30,7 +35,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class StudyActivity extends Activity {
-    private static final Pattern SOUND = Pattern.compile("\\[sound:(.+?)\\]");
+    // [sound:file] from fields, and [anki:tts opts]text[/anki:tts] from the {{tts ...:Field}} filter
+    private static final Pattern SOUND = Pattern.compile("\\[sound:(.+?)\\]|\\[anki:tts([^\\]]*)\\]([\\s\\S]*?)\\[/anki:tts\\]");
+    private static final String TTS = "tts\u0001";
+
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String pendingTts;      // spoken once the engine is ready
+    private String typed;           // what was typed into a {{type:}} box
     private static final String[] BTN_NAMES = {"Again", "Hard", "Good", "Easy"};
     private static final int[] BTN_COLORS = {0xFFC62828, 0xFF6D4C41, 0xFF2E7D32, 0xFF1565C0};
 
@@ -115,6 +127,36 @@ public class StudyActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "ankilite");
         web.setWebViewClient(new WebViewClient());
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
+        final GestureDetector swipes = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (!Settings.swipe || previewCid != 0 || card == null || e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX(), dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) < dp(80) || Math.abs(dx) < 2 * Math.abs(dy) || Math.abs(vx) < 600) return false;
+                if (easeBar.getVisibility() != View.VISIBLE) showAnswer();
+                else answer(dx < 0 ? 1 : 3);
+                return true;
+            }
+        });
+        web.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                swipes.onTouchEvent(e);
+                return false; // scrolling and taps still reach the card
+            }
+        });
+        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (ttsReady && pendingTts != null) { String p = pendingTts; pendingTts = null; speak(p); }
+            }
+        });
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { }
+            @Override public void onDone(String id) { runOnUiThread(new Runnable() { public void run() { playNext(); } }); }
+            @Override public void onError(String id) { onDone(id); }
+        });
 
         showBtn = new Button(this);
         showBtn.setText("Show answer");
@@ -198,6 +240,7 @@ public class StudyActivity extends Activity {
         }
         showBtn.setVisibility(View.VISIBLE);
         shownAt = System.currentTimeMillis();
+        typed = null;
         String[] qa = render(card);
         frontHtml = qa[0];
         sounds.clear();
@@ -207,9 +250,26 @@ public class StudyActivity extends Activity {
         if (Settings.autoplay) playList(frontSounds);
     }
 
+    /** Reads a typed answer from the card (if it has a {{type:}} box), then shows the answer. */
     private void showAnswer() {
         if (previewCid != 0) { showPreview(true); return; }
         if (card == null) return;
+        web.evaluateJavascript("(function(){var e=document.getElementById('typeans');return e?e.value:null;})()",
+                new android.webkit.ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String v) {
+                        String t = null;
+                        try {
+                            if (v != null && !v.equals("null")) t = new org.json.JSONArray("[" + v + "]").getString(0);
+                        } catch (Exception ignored) { }
+                        showAnswerTyped(t);
+                    }
+                });
+    }
+
+    private void showAnswerTyped(String typedText) {
+        if (card == null || easeBar.getVisibility() == View.VISIBLE) return;
+        typed = typedText;
         stopAudio();
         String back = render(card)[1];
         sounds.clear();
@@ -362,8 +422,9 @@ public class StudyActivity extends Activity {
         if (qfmt == null || qfmt.isEmpty()) {
             return new String[]{"<p>This card's note type is missing. Re-import the deck.</p>", ""};
         }
-        String q = TemplateRenderer.render(qfmt, fields, card.ord, false, null);
-        String a = TemplateRenderer.render(afmt, fields, card.ord, true, q);
+        String q = TemplateRenderer.render(qfmt, fields, card.ord, false, null, TemplateRenderer.TYPE_INPUT, null);
+        String front = TemplateRenderer.render(qfmt, fields, card.ord, false, null, TemplateRenderer.TYPE_HIDE, null);
+        String a = TemplateRenderer.render(afmt, fields, card.ord, true, front, TemplateRenderer.TYPE_COMPARE, typed);
         return new String[]{q, a};
     }
 
@@ -371,7 +432,8 @@ public class StudyActivity extends Activity {
         Matcher m = SOUND.matcher(html);
         StringBuffer sb = new StringBuffer();
         while (m.find()) {
-            sounds.add(m.group(1));
+            if (m.group(1) != null) sounds.add(m.group(1));
+            else sounds.add(TTS + m.group(2).trim() + "\u0001" + BrowserActivity.plain(m.group(3)));
             int idx = sounds.size() - 1;
             m.appendReplacement(sb, Matcher.quoteReplacement(
                     "<a class=\"replay-button\" href=\"#\" onclick=\"ankilite.play(" + idx + ");return false;\">"
@@ -397,6 +459,10 @@ public class StudyActivity extends Activity {
                 + "img{max-width:100%;height:auto;}"
                 + ".cloze{font-weight:bold;color:#1565c0;}"
                 + "hr#answer{margin:16px 0;}"
+                + "input#typeans{width:90%;font-size:1em;padding:6px;margin-top:10px;box-sizing:border-box;}"
+                + "code.typeAnswer{font-family:monospace;font-size:1em;}"
+                + ".typeGood{background:#afa;color:#000;}.typeBad{background:#faa;color:#000;}"
+                + ".typeMissed{background:#ddd;color:#000;}"
                 // Same defaults as Anki's reviewer, so deck CSS that restyles .replay-button svg works
                 + ".replay-button{text-decoration:none;display:inline-flex;vertical-align:middle;margin:3px;}"
                 + ".replay-button svg{width:40px;height:40px;}"
@@ -418,6 +484,37 @@ public class StudyActivity extends Activity {
                 }
             });
         }
+
+        /** Enter pressed in the type-in box. */
+        @JavascriptInterface
+        public void typedEnter(final String value) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { if (previewCid == 0) showAnswerTyped(value); }
+            });
+        }
+    }
+
+    /** item = TTS + "lang_REGION speed=1.2" + \u0001 + text */
+    private void speak(String item) {
+        if (tts == null) { playNext(); return; }
+        if (!ttsReady) { pendingTts = item; return; }
+        String[] p = item.substring(TTS.length()).split("\u0001", 2);
+        String text = p.length > 1 ? p[1] : "";
+        float rate = 1f;
+        for (String opt : p[0].split("\\s+")) {
+            if (opt.startsWith("speed=")) {
+                try { rate = Float.parseFloat(opt.substring(6)); } catch (NumberFormatException ignored) { }
+            } else if (opt.matches("[a-zA-Z]{2,3}([_-][a-zA-Z0-9]{2,4})?")) {
+                String[] lc = opt.split("[_-]");
+                tts.setLanguage(lc.length > 1 ? new java.util.Locale(lc[0], lc[1]) : new java.util.Locale(lc[0]));
+            }
+        }
+        tts.setSpeechRate(rate);
+        Bundle params = new Bundle();
+        if (text.isEmpty() || tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "ankilite") != TextToSpeech.SUCCESS) {
+            playNext();
+        }
     }
 
     private void playList(List<String> files) {
@@ -429,6 +526,7 @@ public class StudyActivity extends Activity {
     private void playNext() {
         String f = queue.poll();
         if (f == null) return;
+        if (f.startsWith(TTS)) { speak(f); return; }
         File file = new File(mediaDir, f.replace('/', '_'));
         if (!file.exists()) { playNext(); return; }
         try {
@@ -453,11 +551,34 @@ public class StudyActivity extends Activity {
 
     private void stopAudio() {
         queue.clear();
+        pendingTts = null;
+        if (tts != null && ttsReady) tts.stop();
         if (player != null) {
             try { player.stop(); } catch (Exception ignored) { }
             player.release();
             player = null;
         }
+    }
+
+    // Volume keys: down = show answer / Good, up = Again (when enabled in Settings)
+    @Override
+    public boolean onKeyDown(int code, KeyEvent e) {
+        if (Settings.volumeKeys && previewCid == 0 && card != null
+                && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+            if (e.getRepeatCount() == 0) {
+                if (easeBar.getVisibility() != View.VISIBLE) showAnswer();
+                else answer(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 3 : 1);
+            }
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+
+    @Override
+    public boolean onKeyUp(int code, KeyEvent e) {
+        if (Settings.volumeKeys && previewCid == 0 && card != null
+                && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
+        return super.onKeyUp(code, e);
     }
 
     @Override
@@ -469,6 +590,7 @@ public class StudyActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopAudio();
+        if (tts != null) tts.shutdown();
         web.destroy();
         super.onDestroy();
     }

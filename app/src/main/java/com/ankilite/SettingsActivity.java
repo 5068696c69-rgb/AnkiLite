@@ -96,6 +96,10 @@ public class SettingsActivity extends Activity {
         number(Settings.TEXT_ZOOM, "Card text size", "%", 100, 50, 300, "Scales all text on the cards.");
         toggle(Settings.AUTOPLAY, "Play audio automatically", true, "Off: audio plays only when you tap ▶.");
         toggle(Settings.SCREEN_ON, "Keep screen on while studying", false, null);
+        toggle(Settings.SWIPE, "Swipe to answer", true,
+                "Swipe sideways to show the answer; then swipe left for Again, right for Good.");
+        toggle(Settings.VOLUME_KEYS, "Volume keys answer", false,
+                "Volume down: show answer, then Good. Volume up: Again.");
 
         header("Downloads");
         Item link = new Item(); link.kind = LINK; link.key = Settings.CATALOG; link.title = "Deck list address";

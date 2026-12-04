@@ -1,5 +1,6 @@
 package com.ankilite;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -24,18 +25,32 @@ final class TemplateRenderer {
     private final int clozeOrd;      // 1-based cloze number for this card
     private final boolean answer;
     private final String frontSide;
+    private final int typeMode;
+    private final String typed;
     private int hintCounter = 0;
 
-    private TemplateRenderer(Map<String, String> fields, int clozeOrd, boolean answer, String frontSide) {
+    /** {{type:Field}}: an input box (question), nothing (question shown as FrontSide), or the comparison (answer). */
+    static final int TYPE_INPUT = 0, TYPE_HIDE = 1, TYPE_COMPARE = 2;
+
+    private TemplateRenderer(Map<String, String> fields, int clozeOrd, boolean answer, String frontSide,
+                             int typeMode, String typed) {
         this.fields = fields;
         this.clozeOrd = clozeOrd;
         this.answer = answer;
         this.frontSide = frontSide;
+        this.typeMode = typeMode;
+        this.typed = typed;
     }
 
     /** cardOrd is 0-based (card.ord). */
     static String render(String template, Map<String, String> fields, int cardOrd, boolean answer, String frontSide) {
-        return new TemplateRenderer(fields, cardOrd + 1, answer, frontSide).section(template == null ? "" : template);
+        return render(template, fields, cardOrd, answer, frontSide, answer ? TYPE_COMPARE : TYPE_INPUT, null);
+    }
+
+    static String render(String template, Map<String, String> fields, int cardOrd, boolean answer, String frontSide,
+                         int typeMode, String typed) {
+        return new TemplateRenderer(fields, cardOrd + 1, answer, frontSide, typeMode, typed)
+                .section(template == null ? "" : template);
     }
 
     private String section(String s) {
@@ -103,7 +118,8 @@ final class TemplateRenderer {
         String v = fields.get(name);
         if (v == null) return "";
         if (!filters.isEmpty() && filters.get(0).trim().equals("type")) {
-            return ""; // type-in-the-answer is not supported; card still works by self-grading
+            boolean clozeType = filters.size() > 1 && filters.get(1).trim().equals("cloze");
+            return typeAnswer(clozeType ? activeClozes(v) : plain(v));
         }
         for (int k = filters.size() - 1; k >= 0; k--) v = filter(filters.get(k).trim(), v);
         return v;
@@ -121,8 +137,75 @@ final class TemplateRenderer {
         if (f.equals("furigana")) return FURI.matcher(v).replaceAll("<ruby><rb>$1</rb><rt>$2</rt></ruby>");
         if (f.equals("kana")) return FURI.matcher(v).replaceAll("$2");
         if (f.equals("kanji")) return FURI.matcher(v).replaceAll("$1");
-        if (f.startsWith("tts")) return "";
+        if (f.startsWith("tts")) {
+            // "tts en_US speed=1.2": handled by the study screen (Android text-to-speech)
+            return "[anki:tts " + f.substring(3).trim() + "]" + v + "[/anki:tts]";
+        }
         return v;
+    }
+
+    // ---------- type in the answer ----------
+
+    private static String plain(String html) {
+        String s = html.replaceAll("(?i)<br\\s*/?>", " ");
+        s = TAGS.matcher(s).replaceAll("");
+        s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        return s.replaceAll("\\s+", " ").trim();
+    }
+
+    /** The texts of this card's cloze deletions, e.g. "Canberra, Australia". */
+    private String activeClozes(String v) {
+        List<String> out = new ArrayList<>();
+        Matcher m = Pattern.compile("\\{\\{c(\\d+)::([\\s\\S]*?)(?:::[\\s\\S]*?)?\\}\\}").matcher(v);
+        while (m.find()) if (Integer.parseInt(m.group(1)) == clozeOrd) out.add(plain(m.group(2)));
+        StringBuilder sb = new StringBuilder();
+        for (String s : out) { if (sb.length() > 0) sb.append(", "); sb.append(s); }
+        return sb.toString();
+    }
+
+    private String typeAnswer(String expected) {
+        if (typeMode == TYPE_HIDE) return "";
+        if (typeMode == TYPE_INPUT) {
+            return "<input type=\"text\" id=\"typeans\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\""
+                    + " placeholder=\"Type the answer\" onkeydown=\"if(event.keyCode==13){ankilite.typedEnter(this.value);}\">";
+        }
+        return "<div class=\"typeans\">" + compare(typed == null ? "" : typed.trim(), expected) + "</div>";
+    }
+
+    private static String esc(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /** Anki-style comparison: what you typed (right/wrong letters), an arrow, and the correct answer. */
+    static String compare(String typed, String expected) {
+        String a = Normalizer.normalize(typed, Normalizer.Form.NFC), b = Normalizer.normalize(expected, Normalizer.Form.NFC);
+        if (a.isEmpty()) return "<code class=\"typeAnswer\">" + esc(b) + "</code>";
+        if (a.equals(b)) return "<code class=\"typeAnswer\"><span class=\"typeGood\">" + esc(b) + "</span></code>";
+        if (a.length() > 400 || b.length() > 400) {
+            return "<code class=\"typeAnswer\"><span class=\"typeBad\">" + esc(a) + "</span><br>&darr;<br>" + esc(b) + "</code>";
+        }
+        // longest common subsequence: matched letters are right, the rest wrong (typed) or missing (expected)
+        int n = a.length(), m = b.length();
+        int[][] l = new int[n + 1][m + 1];
+        for (int i = n - 1; i >= 0; i--)
+            for (int j = m - 1; j >= 0; j--)
+                l[i][j] = a.charAt(i) == b.charAt(j) ? l[i + 1][j + 1] + 1 : Math.max(l[i + 1][j], l[i][j + 1]);
+        StringBuilder top = new StringBuilder(), bottom = new StringBuilder();
+        int i = 0, j = 0;
+        while (i < n || j < m) {
+            if (i < n && j < m && a.charAt(i) == b.charAt(j)) {
+                top.append(span("typeGood", a.charAt(i))); bottom.append(span("typeGood", b.charAt(j))); i++; j++;
+            } else if (j < m && (i >= n || l[i][j + 1] >= l[i + 1][j])) {
+                bottom.append(span("typeMissed", b.charAt(j))); j++;
+            } else {
+                top.append(span("typeBad", a.charAt(i))); i++;
+            }
+        }
+        return "<code class=\"typeAnswer\">" + top + "<br>&darr;<br>" + bottom + "</code>";
+    }
+
+    private static String span(String cls, char c) {
+        return "<span class=\"" + cls + "\">" + esc(String.valueOf(c)) + "</span>";
     }
 
     String cloze(String v) {
