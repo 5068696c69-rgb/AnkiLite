@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.ankilite'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.ankilite"
+        minSdk 21          // Android 5.0+, so it also runs if the phone lies about its Android version
+        targetSdk 28
+        // set by the build workflow: run number and tag (e.g. v1.0)
+        versionCode((project.findProperty("versionCode") ?: "1") as int)
+        versionName project.findProperty("versionName") ?: "dev"
+    }
+
+    // A fixed key, so each new APK installs over the previous one (keeps your data).
+    // The workflow provides it from GitHub secrets; without them, builds use the throwaway debug key.
+    def ks = System.getenv("ANKILITE_KEYSTORE_FILE")
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("ANKILITE_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANKILITE_KEY_ALIAS") ?: "ankilite"
+                keyPassword System.getenv("ANKILITE_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // zstd decompression for modern .apkg files (collection.anki21b + compressed media)
+    implementation 'com.github.luben:zstd-jni:1.5.6-3@aar'
+}

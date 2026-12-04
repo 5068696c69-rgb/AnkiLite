@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 5–7: same art on a rounded square (no adaptive icons there). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3949AB"
+        android:pathData="M30,8 H78 A22,22 0 0 1 100,30 V78 A22,22 0 0 1 78,100 H30 A22,22 0 0 1 8,78 V30 A22,22 0 0 1 30,8 Z" />
+    <group android:rotation="-14" android:pivotX="56" android:pivotY="55" android:translateX="-5">
+        <path android:fillColor="#C5CAE9"
+            android:pathData="M39,30 H73 A5,5 0 0 1 78,35 V75 A5,5 0 0 1 73,80 H39 A5,5 0 0 1 34,75 V35 A5,5 0 0 1 39,30 Z" />
+    </group>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M39,30 H73 A5,5 0 0 1 78,35 V75 A5,5 0 0 1 73,80 H39 A5,5 0 0 1 34,75 V35 A5,5 0 0 1 39,30 Z" />
+    <path android:fillColor="#FFB300"
+        android:pathData="M61,36 L45,58 H55 L50,74 L67,50 H57 Z" />
+</vector>

@@ -1,0 +1,350 @@
+package com.ankilite;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class MainActivity extends Activity {
+    private static final int REQ_IMPORT = 1, REQ_CATALOG = 2;
+    private static final int MENU_IMPORT = 1, MENU_SETTINGS = 2, MENU_SAMPLE = 3, MENU_DOWNLOAD = 4,
+            MENU_CATALOG = 5, MENU_BROWSE = 6, MENU_STATS = 7;
+
+    static final class DeckRow {
+        long id;
+        String name;
+        int[] counts;
+    }
+
+    private final List<DeckRow> rows = new ArrayList<>();
+    private ArrayAdapter<DeckRow> adapter;
+    private TextView empty;
+    private boolean importing;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        empty = new TextView(this);
+        empty.setText("No decks yet.\n\nTap ⋮ (top right) → Import .apkg\nor open an .apkg file with AnkiLite.");
+        empty.setTextSize(18);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(40, 120, 40, 40);
+        root.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+
+        ListView list = new ListView(this);
+        adapter = new ArrayAdapter<DeckRow>(this, android.R.layout.simple_list_item_2, android.R.id.text1, rows) {
+            @Override
+            public View getView(int pos, View convert, ViewGroup parent) {
+                View v = super.getView(pos, convert, parent);
+                DeckRow r = getItem(pos);
+                ((TextView) v.findViewById(android.R.id.text1)).setText(r.name);
+                ((TextView) v.findViewById(android.R.id.text2)).setText(
+                        "New " + r.counts[0] + "   Learn " + r.counts[1] + "   Due " + r.counts[2] + "   (" + r.counts[3] + " cards)");
+                return v;
+            }
+        };
+        list.setAdapter(adapter);
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                DeckRow r = rows.get(pos);
+                Intent i = new Intent(MainActivity.this, StudyActivity.class);
+                i.putExtra("did", r.id);
+                i.putExtra("name", r.name);
+                startActivity(i);
+            }
+        });
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> p, View v, int pos, long id) {
+                deckActions(rows.get(pos));
+                return true;
+            }
+        });
+        root.addView(list, new LinearLayout.LayoutParams(-1, -1));
+        setContentView(root);
+
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 0);
+        }
+        SampleDeck.addOnFirstRun(this);
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+            Uri u = intent.getData();
+            intent.setData(null);
+            startImport(u);
+        } else if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
+            // a link shared from the browser or another app
+            String url = DeckDownloader.findUrl(intent.getCharSequenceExtra(Intent.EXTRA_TEXT));
+            intent.setAction(null);
+            if (url != null) askDownload(url);
+            else new AlertDialog.Builder(this).setMessage("No link found in what was shared.")
+                    .setPositiveButton("OK", null).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    private void refresh() {
+        Settings.load(this);
+        SQLiteDatabase db = Db.get(this).getReadableDatabase();
+        long now = System.currentTimeMillis();
+        long dayEnd = Sched.dayStart(now) + Sched.DAY;
+        int day = Sched.dayKey(now);
+        rows.clear();
+        Cursor c = db.rawQuery("SELECT id, name FROM decks ORDER BY name", null);
+        try {
+            while (c.moveToNext()) {
+                DeckRow r = new DeckRow();
+                r.id = c.getLong(0);
+                r.name = c.getString(1);
+                String in = Repo.deckClause(db, r.id, r.name);
+                r.counts = Repo.counts(db, in, Settings.newPerDay - Repo.newDoneToday(db, r.id, day),
+                        Settings.revPerDay - Settings.revDoneToday(this, r.id, day), dayEnd);
+                if (r.counts[3] > 0) rows.add(r);
+            }
+        } finally { c.close(); }
+        adapter.notifyDataSetChanged();
+        empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, MENU_IMPORT, 0, "Import .apkg").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        menu.add(0, MENU_CATALOG, 1, "Get decks");
+        menu.add(0, MENU_DOWNLOAD, 2, "Download deck from link");
+        menu.add(0, MENU_BROWSE, 3, "Browse cards");
+        menu.add(0, MENU_STATS, 3, "Statistics");
+        menu.add(0, MENU_SAMPLE, 4, "Add sample deck");
+        menu.add(0, MENU_SETTINGS, 5, "Settings");
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == MENU_IMPORT) { pickFile(); return true; }
+        if (item.getItemId() == MENU_CATALOG) {
+            startActivityForResult(new Intent(this, CatalogActivity.class), REQ_CATALOG);
+            return true;
+        }
+        if (item.getItemId() == MENU_BROWSE) { browse(0, null); return true; }
+        if (item.getItemId() == MENU_STATS) { stats(0, null); return true; }
+        if (item.getItemId() == MENU_DOWNLOAD) { askDownload(null); return true; }
+        if (item.getItemId() == MENU_SAMPLE) { confirmSample(); return true; }
+        if (item.getItemId() == MENU_SETTINGS) { startActivity(new Intent(this, SettingsActivity.class)); return true; }
+        return super.onOptionsItemSelected(item);
+    }
+
+    private void pickFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (ActivityNotFoundException e) {
+            Intent g = new Intent(Intent.ACTION_GET_CONTENT);
+            g.addCategory(Intent.CATEGORY_OPENABLE);
+            g.setType("*/*");
+            startActivityForResult(Intent.createChooser(g, "Choose .apkg file"), REQ_IMPORT);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_IMPORT && res == RESULT_OK && data != null && data.getData() != null) {
+            startImport(data.getData());
+        } else if (req == REQ_CATALOG && res == RESULT_OK && data != null
+                && data.getStringExtra(CatalogActivity.EXTRA_URL) != null) {
+            startImport(null, data.getStringExtra(CatalogActivity.EXTRA_URL));
+        }
+    }
+
+    private void startImport(Uri uri) {
+        startImport(uri, null);
+    }
+
+    /** Shows a link box, prefilled with the given link or a link on the clipboard. */
+    private void askDownload(String url) {
+        if (url == null) {
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                    url = DeckDownloader.findUrl(cm.getPrimaryClip().getItemAt(0).coerceToText(this));
+                }
+            } catch (Exception ignored) { }
+        }
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        et.setHint("https://…/deck.apkg");
+        if (url != null) et.setText(url);
+        et.setSelection(et.getText().length());
+        TextView help = new TextView(this);
+        help.setText("Link to an .apkg or .colpkg file. Google Drive, Dropbox and GitHub share links work too.");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(help);
+        box.addView(et);
+        new AlertDialog.Builder(this).setTitle("Download deck").setView(box)
+                .setPositiveButton("Download", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String u = et.getText().toString().trim();
+                        if (!u.isEmpty()) startImport(null, u);
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Imports from uri, or first downloads url and imports that. */
+    private void startImport(final Uri uri, final String url) {
+        if (importing) return;
+        importing = true;
+        final ProgressDialog pd = new ProgressDialog(this);
+        pd.setMessage(url != null ? "Connecting…" : "Importing…");
+        pd.setCancelable(false);
+        pd.show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                ApkgImporter.Progress pr = new ApkgImporter.Progress() {
+                    @Override
+                    public void on(final String m) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() { pd.setMessage(m); }
+                        });
+                    }
+                };
+                java.io.File downloaded = null;
+                try {
+                    Uri src = uri;
+                    if (url != null) {
+                        downloaded = DeckDownloader.download(getApplicationContext(), url, pr);
+                        src = Uri.fromFile(downloaded);
+                    }
+                    msg = ApkgImporter.run(getApplicationContext(), src, pr);
+                } catch (java.net.UnknownHostException e) {
+                    msg = "Download failed: no internet connection, or the address is wrong.";
+                } catch (java.net.SocketTimeoutException e) {
+                    msg = "Download failed: the server took too long to answer. Try again.";
+                } catch (javax.net.ssl.SSLException e) {
+                    msg = "Download failed: secure connection error (" + e.getMessage() + ").\n\n"
+                            + "Old Android versions can't open some secure sites. "
+                            + "Download the file in your browser and open it with AnkiLite instead.";
+                } catch (java.io.IOException e) {
+                    msg = (url != null && downloaded == null ? "" : "Import failed:\n") + e.getMessage();
+                } catch (Throwable t) {
+                    msg = "Import failed:\n" + t;
+                } finally {
+                    if (downloaded != null) downloaded.delete();
+                }
+                final String result = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        importing = false;
+                        try { pd.dismiss(); } catch (Exception ignored) { }
+                        new AlertDialog.Builder(MainActivity.this).setMessage(result)
+                                .setPositiveButton("OK", null).show();
+                        refresh();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void browse(long did, String name) {
+        Intent i = new Intent(this, BrowserActivity.class);
+        i.putExtra("did", did);
+        i.putExtra("name", name);
+        startActivity(i);
+    }
+
+    private void stats(long did, String name) {
+        Intent i = new Intent(this, StatsActivity.class);
+        i.putExtra("did", did);
+        i.putExtra("name", name);
+        startActivity(i);
+    }
+
+    private void deckActions(final DeckRow r) {
+        new AlertDialog.Builder(this).setTitle(r.name)
+                .setItems(new String[]{"Browse cards", "Statistics", "Delete deck"}, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        if (w == 0) browse(r.id, r.name); else if (w == 1) stats(r.id, r.name); else confirmDelete(r);
+                    }
+                }).show();
+    }
+
+    private void confirmSample() {
+        new AlertDialog.Builder(this).setTitle("Add sample deck?")
+                .setMessage("Adds \"" + SampleDeck.NAME + "\" for trying the app. If it is already there, "
+                        + "it is reset and its progress is lost. Your other decks are not touched.")
+                .setPositiveButton("Add", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        SampleDeck.add(MainActivity.this);
+                        refresh();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmDelete(final DeckRow r) {
+        new AlertDialog.Builder(this).setTitle("Delete deck?")
+                .setMessage("Delete \"" + r.name + "\" and its subdecks, including your progress?")
+                .setPositiveButton("Delete", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        SQLiteDatabase db = Db.get(MainActivity.this).getWritableDatabase();
+                        Repo.deleteDeck(db, Repo.deckClause(db, r.id, r.name));
+                        refresh();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+}

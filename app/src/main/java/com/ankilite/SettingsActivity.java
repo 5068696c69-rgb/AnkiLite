@@ -1,0 +1,240 @@
+package com.ankilite;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** A plain list of settings; tapping a row edits it. Built in code, no XML. */
+public class SettingsActivity extends Activity {
+    private static final int HEADER = 0, INT = 1, BOOL = 2, STEPS = 3, CHOICE = 4, LINK = 5;
+
+    private static final class Item {
+        int kind;
+        String key, title, help, unit;
+        int def, min, max;
+        boolean defBool;
+        String[] choices;
+    }
+
+    private final List<Item> items = new ArrayList<>();
+    private SharedPreferences prefs;
+    private BaseAdapter adapter;
+
+    private void header(String title) {
+        Item i = new Item(); i.kind = HEADER; i.title = title; items.add(i);
+    }
+
+    private void number(String key, String title, String unit, int def, int min, int max, String help) {
+        Item i = new Item(); i.kind = INT; i.key = key; i.title = title; i.unit = unit;
+        i.def = def; i.min = min; i.max = max; i.help = help; items.add(i);
+    }
+
+    private void toggle(String key, String title, boolean def, String help) {
+        Item i = new Item(); i.kind = BOOL; i.key = key; i.title = title; i.defBool = def; i.help = help; items.add(i);
+    }
+
+    private void choice(String key, String title, int def, String help, String... choices) {
+        Item i = new Item(); i.kind = CHOICE; i.key = key; i.title = title; i.def = def; i.help = help;
+        i.choices = choices; items.add(i);
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        setTitle("Settings");
+        prefs = Settings.prefs(this);
+
+        header("Daily limits (per deck)");
+        number(Settings.NEW_PER_DAY, "New cards per day", "", 20, 0, 9999, "New cards introduced each day.");
+        number(Settings.REV_PER_DAY, "Maximum reviews per day", "", 200, 0, 99999, "Review cards shown each day.");
+
+        header("Scheduling");
+        Item steps = new Item(); steps.kind = STEPS; steps.key = Settings.LEARN_STEPS; steps.title = "Learning steps";
+        steps.help = "Delays for new cards, separated by spaces. Minutes by default; "
+                + "add h or d for hours or days, e.g. \"1 10\" or \"10m 1h 1d\".";
+        items.add(steps);
+        number(Settings.GRAD_IVL, "Graduating interval", "days", 1, 1, 365, "Interval after the last learning step.");
+        number(Settings.EASY_IVL, "Easy interval", "days", 4, 1, 365, "Interval when a new card is answered Easy.");
+        number(Settings.RELEARN_MIN, "Relearning step", "minutes", 10, 1, 1440, "Delay after forgetting a review card.");
+        number(Settings.MAX_IVL, "Maximum interval", "days", 36500, 1, 36500, "Reviews are never spaced further apart than this.");
+        choice(Settings.NEW_ORDER, "New card order", 0, null, "In order added", "Random");
+        number(Settings.DAY_START, "Next day starts at", "o'clock", 4, 0, 23, "Hour (0–23) when the daily limits reset.");
+        number(Settings.LEARN_AHEAD, "Learn ahead limit", "minutes", 20, 0, 1440,
+                "When nothing else is due, show learning cards due within this many minutes.");
+
+        header("Display & audio");
+        toggle(Settings.NIGHT, "Night mode", false, "Dark cards. Uses the deck's own dark theme when it has one.");
+        number(Settings.TEXT_ZOOM, "Card text size", "%", 100, 50, 300, "Scales all text on the cards.");
+        toggle(Settings.AUTOPLAY, "Play audio automatically", true, "Off: audio plays only when you tap ▶.");
+        toggle(Settings.SCREEN_ON, "Keep screen on while studying", false, null);
+
+        header("Downloads");
+        Item link = new Item(); link.kind = LINK; link.key = Settings.CATALOG; link.title = "Deck list address";
+        link.help = "Where \"Get decks\" loads its list from (a JSON file). Leave empty for the default list.";
+        items.add(link);
+
+        ListView list = new ListView(this);
+        adapter = new BaseAdapter() {
+            @Override public int getCount() { return items.size(); }
+            @Override public Object getItem(int p) { return items.get(p); }
+            @Override public long getItemId(int p) { return p; }
+            @Override public int getViewTypeCount() { return 2; }
+            @Override public int getItemViewType(int p) { return items.get(p).kind == HEADER ? 0 : 1; }
+            @Override public boolean isEnabled(int p) { return items.get(p).kind != HEADER; }
+
+            @Override
+            public View getView(int p, View convert, ViewGroup parent) { return row(items.get(p)); }
+        };
+        list.setAdapter(adapter);
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> a, View v, int p, long id) { edit(items.get(p)); }
+        });
+        setContentView(list);
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private View row(Item it) {
+        if (it.kind == HEADER) {
+            TextView h = new TextView(this);
+            h.setText(it.title);
+            h.setTextSize(14);
+            h.setTextColor(0xFF1565C0);
+            h.setPadding(dp(16), dp(20), dp(16), dp(6));
+            return h;
+        }
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(it.title);
+        t.setTextSize(17);
+        t.setTextColor(Color.BLACK);
+        texts.addView(t);
+        String sum = summary(it);
+        if (sum != null) {
+            TextView s = new TextView(this);
+            s.setText(sum);
+            s.setTextSize(14);
+            texts.addView(s);
+        }
+        r.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (it.kind == BOOL) {
+            CheckBox cb = new CheckBox(this);
+            cb.setChecked(prefs.getBoolean(it.key, it.defBool));
+            cb.setClickable(false);
+            cb.setFocusable(false);
+            r.addView(cb);
+        }
+        return r;
+    }
+
+    private String summary(Item it) {
+        switch (it.kind) {
+            case INT: {
+                int v = prefs.getInt(it.key, it.def);
+                return v + (it.unit.isEmpty() ? "" : it.unit.equals("%") ? "%" : " " + it.unit);
+            }
+            case STEPS: return prefs.getString(it.key, Settings.DEFAULT_STEPS);
+            case LINK: {
+                String v = prefs.getString(it.key, Settings.DEFAULT_CATALOG);
+                return v.equals(Settings.DEFAULT_CATALOG) ? "Default list" : v;
+            }
+            case CHOICE: {
+                int v = prefs.getInt(it.key, it.def);
+                return it.choices[Math.max(0, Math.min(v, it.choices.length - 1))];
+            }
+            default: return it.help;
+        }
+    }
+
+    private void edit(final Item it) {
+        if (it.kind == BOOL) {
+            prefs.edit().putBoolean(it.key, !prefs.getBoolean(it.key, it.defBool)).apply();
+            adapter.notifyDataSetChanged();
+            return;
+        }
+        if (it.kind == CHOICE) {
+            new AlertDialog.Builder(this).setTitle(it.title)
+                    .setSingleChoiceItems(it.choices, prefs.getInt(it.key, it.def), new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int w) {
+                            prefs.edit().putInt(it.key, w).apply();
+                            adapter.notifyDataSetChanged();
+                            d.dismiss();
+                        }
+                    }).show();
+            return;
+        }
+        final EditText et = new EditText(this);
+        if (it.kind == INT) {
+            et.setInputType(InputType.TYPE_CLASS_NUMBER);
+            et.setText(String.valueOf(prefs.getInt(it.key, it.def)));
+        } else if (it.kind == LINK) {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            et.setText(prefs.getString(it.key, Settings.DEFAULT_CATALOG));
+        } else {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            et.setText(prefs.getString(it.key, Settings.DEFAULT_STEPS));
+        }
+        et.setSelection(et.getText().length());
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        if (it.help != null) {
+            TextView h = new TextView(this);
+            h.setText(it.kind == INT ? it.help + "\n(" + it.min + "–" + it.max + ")" : it.help);
+            box.addView(h);
+        }
+        box.addView(et);
+        new AlertDialog.Builder(this).setTitle(it.title).setView(box)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String s = et.getText().toString().trim();
+                        if (it.kind == INT) {
+                            try {
+                                int n = Integer.parseInt(s);
+                                prefs.edit().putInt(it.key, Math.max(it.min, Math.min(it.max, n))).apply();
+                            } catch (NumberFormatException e) {
+                                Toast.makeText(SettingsActivity.this, "Not a number", Toast.LENGTH_SHORT).show();
+                            }
+                        } else if (it.kind == LINK) {
+                            if (s.isEmpty()) prefs.edit().remove(it.key).apply();
+                            else if (s.matches("(?i)https?://\\S+")) prefs.edit().putString(it.key, s).apply();
+                            else Toast.makeText(SettingsActivity.this, "Enter a link starting with https://",
+                                    Toast.LENGTH_LONG).show();
+                        } else if (Settings.validSteps(s)) {
+                            prefs.edit().putString(it.key, s.replaceAll("[\\s,]+", " ")).apply();
+                        } else {
+                            Toast.makeText(SettingsActivity.this, "Use numbers like \"1 10\" or \"10m 1h 1d\"",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                        adapter.notifyDataSetChanged();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+}

@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Chart palette: validated categorical slots 1–5, light and dark (dataviz reference palette). */
+.viz-root {
+  --surface-1: #ffffff; --surface-2: #f4f4f5;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e6e6e6; --axis: #c8c8c8; --hover: rgba(0,0,0,.06);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+}
+.viz-root.dark {
+  --surface-1: #191919; --surface-2: #252527;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #2e2e30; --axis: #4a4a4c; --hover: rgba(255,255,255,.08);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+}
+html, body { margin: 0; padding: 0; }
+body { background: var(--surface-1); color: var(--text-primary);
+  font: 15px/1.4 sans-serif; -webkit-text-size-adjust: 100%; }
+main { padding: 12px 14px 40px; max-width: 760px; margin: 0 auto; }
+h2 { font-size: 17px; margin: 26px 0 2px; }
+.note { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.tile { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.tile .v { font-size: 26px; font-weight: 600; }
+.tile .l { color: var(--text-secondary); font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; margin-top: 14px; }
+.seg button { background: none; border: 0; color: var(--text-primary); padding: 8px 14px; font: inherit; }
+.seg button.on { background: var(--s1); color: #fff; }
+.chart { position: relative; touch-action: pan-y; }
+.chart svg { display: block; width: 100%; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+  border: 1px solid var(--axis); border-radius: 8px; padding: 6px 9px; font-size: 13px; white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; z-index: 2; }
+.tip .row { display: flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; font-size: 13px; }
+.legend span.item { display: inline-flex; align-items: center; gap: 6px; }
+.tbtn { background: none; border: 0; color: var(--s1); font: inherit; font-size: 13px; padding: 6px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 4px; }
+th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: normal; }
+.stack { display: flex; height: 26px; gap: 2px; border-radius: 6px; overflow: hidden; margin: 6px 0; }
+.stack div { min-width: 2px; }
+.empty { color: var(--text-secondary); padding: 18px 0; text-align: center; }
+.scroll { max-height: 260px; overflow-y: auto; }
+</style>
+</head>
+<body class="viz-root">
+<main id="app"></main>
+<script>
+"use strict";
+var D = JSON.parse(window.ankilite ? ankilite.data() : "{}");
+if (D.night) document.body.classList.add("dark");
+var app = document.getElementById("app");
+var period = 30;
+var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function el(tag, attrs, text) {
+  var e = document.createElement(tag);
+  for (var k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs) {
+  var e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (var k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function fmt(n) { return n.toLocaleString(); }
+function dayLabel(offset) {           // offset in days from today (negative = past)
+  if (offset === 0) return "Today";
+  if (offset === -1) return "Yesterday";
+  if (offset === 1) return "Tomorrow";
+  var d = new Date(); d.setDate(d.getDate() + offset);
+  return d.getDate() + " " + MONTHS[d.getMonth()];
+}
+function duration(ms) {
+  var m = Math.round(ms / 60000);
+  return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
+}
+function niceMax(v) {
+  if (v <= 4) return 4;
+  var p = Math.pow(10, Math.floor(Math.log10(v))), s = [1, 2, 2.5, 5, 10];
+  for (var i = 0; i < s.length; i++) if (s[i] * p >= v) return s[i] * p;
+  return 10 * p;
+}
+
+/* Vertical bar chart (optionally stacked). series: [{name, color, values}] all the same length.
+   offsetOf(i) gives the day offset for bar i. One y-axis, recessive grid, tap/hover tooltip, table view. */
+function barChart(parent, series, offsetOf, unit) {
+  var n = series[0].values.length;
+  var totals = [];
+  for (var i = 0; i < n; i++) { var t = 0; series.forEach(function (s) { t += s.values[i]; }); totals.push(t); }
+  var max = niceMax(Math.max.apply(null, totals));
+  if (series.length > 1) {
+    var lg = el("div", {"class": "legend"});
+    series.forEach(function (s) {
+      var it = el("span", {"class": "item"});
+      var sw = el("span", {"class": "sw"}); sw.style.background = s.color;
+      it.appendChild(sw); it.appendChild(document.createTextNode(s.name));
+      lg.appendChild(it);
+    });
+    parent.appendChild(lg);
+  }
+  var box = el("div", {"class": "chart"});
+  parent.appendChild(box);
+  var W = Math.max(280, box.clientWidth || 320), H = 170, L = 34, R = 4, T = 8, B = 22;
+  var pw = W - L - R, ph = H - T - B, bw = pw / n, gap = n > 45 ? 1 : 2;
+  var s = svg("svg", {viewBox: "0 0 " + W + " " + H, height: H, role: "img"});
+  // grid + y labels (0, half, max)
+  [0, 0.5, 1].forEach(function (f) {
+    var y = T + ph - f * ph;
+    s.appendChild(svg("line", {x1: L, x2: W - R, y1: y, y2: y, stroke: f === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1}));
+    var tx = svg("text", {x: L - 6, y: y + 4, "text-anchor": "end", "font-size": 11, fill: "var(--text-secondary)"});
+    tx.textContent = fmt(Math.round(max * f));
+    s.appendChild(tx);
+  });
+  var hl = svg("rect", {x: 0, y: T, width: bw, height: ph, fill: "var(--hover)", visibility: "hidden"});
+  s.appendChild(hl);
+  for (var i = 0; i < n; i++) {
+    var x = L + i * bw + gap / 2, w = Math.max(1, bw - gap), y0 = T + ph;
+    var top = -1;
+    series.forEach(function (se, k) { if (se.values[i] > 0) top = k; });
+    series.forEach(function (se, k) {
+      var v = se.values[i];
+      if (v <= 0) return;
+      var h = v / max * ph;
+      var segGap = k === top ? 0 : Math.min(2, h / 2);      // 2px surface gap between stacked segments
+      var y = y0 - h, hh = h - segGap;
+      var r = k === top ? Math.min(4, w / 2, hh) : 0;        // rounded data-end on the top segment only
+      var d = "M" + x + "," + (y0) + "V" + (y + r) + (r ? "Q" + x + "," + y + " " + (x + r) + "," + y : "")
+        + "H" + (x + w - r) + (r ? "Q" + (x + w) + "," + y + " " + (x + w) + "," + (y + r) : "") + "V" + y0 + "Z";
+      if (k !== top) d = "M" + x + "," + y0 + "V" + (y0 - hh) + "H" + (x + w) + "V" + y0 + "Z";
+      s.appendChild(svg("path", {d: d, fill: se.color}));
+      y0 -= h;
+    });
+  }
+  // x labels: first, middle, last
+  [0, Math.floor((n - 1) / 2), n - 1].forEach(function (i, j) {
+    var tx = svg("text", {x: L + i * bw + bw / 2, y: H - 6, "font-size": 11, fill: "var(--text-secondary)",
+      "text-anchor": j === 0 ? "start" : j === 2 ? "end" : "middle"});
+    if (j === 0) tx.setAttribute("x", L);
+    if (j === 2) tx.setAttribute("x", W - R);
+    tx.textContent = dayLabel(offsetOf(i));
+    s.appendChild(tx);
+  });
+  box.appendChild(s);
+
+  var tip = el("div", {"class": "tip"});
+  box.appendChild(tip);
+  function show(evt) {
+    var rect = s.getBoundingClientRect();
+    var px = (evt.clientX - rect.left) * (W / rect.width);
+    var i = Math.floor((px - L) / bw);
+    if (i < 0 || i >= n) { hide(); return; }
+    hl.setAttribute("x", L + i * bw); hl.setAttribute("visibility", "visible");
+    tip.innerHTML = "";
+    tip.appendChild(el("div", {style: "font-weight:600"}, dayLabel(offsetOf(i))));
+    series.slice().reverse().forEach(function (se) {
+      var row = el("div", {"class": "row"});
+      var sw = el("span", {"class": "sw"}); sw.style.background = se.color;
+      row.appendChild(sw);
+      row.appendChild(document.createTextNode((series.length > 1 ? se.name + ": " : "") + fmt(se.values[i]) + (unit ? " " + unit : "")));
+      tip.appendChild(row);
+    });
+    if (series.length > 1) tip.appendChild(el("div", {style: "color:var(--text-secondary)"}, "Total: " + fmt(totals[i])));
+    tip.style.display = "block";
+    var bx = (L + i * bw + bw / 2) * rect.width / W, tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(rect.width - tw, bx - tw / 2)) + "px";
+    tip.style.top = "0px";
+  }
+  function hide() { tip.style.display = "none"; hl.setAttribute("visibility", "hidden"); }
+  box.addEventListener("pointerdown", show);
+  box.addEventListener("pointermove", show);
+  box.addEventListener("pointerleave", hide);
+
+  // table view
+  var tb = el("button", {"class": "tbtn"}, "Show as table");
+  var wrap = el("div", {"class": "scroll", style: "display:none"});
+  var tbl = el("table");
+  var hr = el("tr"); hr.appendChild(el("th", {}, "Day"));
+  series.forEach(function (se) { hr.appendChild(el("th", {}, se.name)); });
+  if (series.length > 1) hr.appendChild(el("th", {}, "Total"));
+  tbl.appendChild(hr);
+  for (var i = 0; i < n; i++) {
+    if (totals[i] === 0) continue;
+    var tr = el("tr"); tr.appendChild(el("td", {}, dayLabel(offsetOf(i))));
+    series.forEach(function (se) { tr.appendChild(el("td", {}, fmt(se.values[i]))); });
+    if (series.length > 1) tr.appendChild(el("td", {}, fmt(totals[i])));
+    tbl.appendChild(tr);
+  }
+  if (tbl.children.length === 1) { var er = el("tr"); er.appendChild(el("td", {colspan: series.length + 2}, "Nothing in this period.")); tbl.appendChild(er); }
+  wrap.appendChild(tbl);
+  tb.onclick = function () {
+    var open = wrap.style.display === "none";
+    wrap.style.display = open ? "block" : "none";
+    tb.textContent = open ? "Hide table" : "Show as table";
+  };
+  parent.appendChild(tb);
+  parent.appendChild(wrap);
+}
+
+function tile(parent, value, label) {
+  var t = el("div", {"class": "tile"});
+  t.appendChild(el("div", {"class": "v"}, value));
+  t.appendChild(el("div", {"class": "l"}, label));
+  parent.appendChild(t);
+}
+
+function render() {
+  app.innerHTML = "";
+  if (D.error) { app.appendChild(el("p", {"class": "empty"}, "Could not load statistics: " + D.error)); return; }
+  var N = D.days, t = D.today, css = getComputedStyle(document.body);
+  var c = function (v) { return css.getPropertyValue(v).trim(); };
+
+  // ---- Today
+  app.appendChild(el("h2", {}, "Today"));
+  var tiles = el("div", {"class": "tiles"});
+  tile(tiles, fmt(t.cards), t.cards === 1 ? "card studied" : "cards studied");
+  tile(tiles, duration(t.ms), "time spent");
+  tile(tiles, t.cards ? Math.round((t.cards - t.again) / t.cards * 100) + "%" : "–", "answered correctly");
+  tile(tiles, fmt(t.newCards), "new cards seen");
+  tile(tiles, t.streak + (t.streak === 1 ? " day" : " days"), "study streak");
+  app.appendChild(tiles);
+
+  // ---- period
+  var seg = el("div", {"class": "seg"});
+  [[30, "1 month"], [90, "3 months"]].forEach(function (p) {
+    var b = el("button", {"class": p[0] === period ? "on" : ""}, p[1]);
+    b.onclick = function () { period = p[0]; render(); };
+    seg.appendChild(b);
+  });
+  app.appendChild(seg);
+
+  // ---- Forecast
+  app.appendChild(el("h2", {}, "Due reviews"));
+  app.appendChild(el("p", {"class": "note"}, "Review cards coming due each day. Overdue cards count as today."));
+  var fsec = el("div"); app.appendChild(fsec);
+  barChart(fsec, [{name: "Reviews due", color: c("--s1"), values: D.forecast.slice(0, period)}],
+    function (i) { return i; }, "cards");
+
+  // ---- History
+  app.appendChild(el("h2", {}, "Reviews done"));
+  var h = D.history, from = N - period;
+  if (t.totalReviews === 0) {
+    app.appendChild(el("p", {"class": "empty"}, "No reviews yet. Study some cards and come back."));
+  } else {
+    var mins = 0; for (var i = from; i < N; i++) mins += h.ms[i];
+    var cnt = 0; for (var i = from; i < N; i++) cnt += h.learn[i] + h.review[i] + h.relearn[i];
+    var studied = 0; for (var i = from; i < N; i++) if (h.learn[i] + h.review[i] + h.relearn[i] > 0) studied++;
+    app.appendChild(el("p", {"class": "note"}, fmt(cnt) + " answers in " + duration(mins) + ", studied on "
+      + studied + " of " + period + " days."));
+    var hsec = el("div"); app.appendChild(hsec);
+    barChart(hsec, [
+      {name: "Learning", color: c("--s1"), values: h.learn.slice(from)},
+      {name: "Review", color: c("--s2"), values: h.review.slice(from)},
+      {name: "Relearning", color: c("--s3"), values: h.relearn.slice(from)}
+    ], function (i) { return i - (period - 1); }, "");
+  }
+
+  // ---- Card counts
+  app.appendChild(el("h2", {}, "Cards"));
+  var k = D.counts, parts = [
+    ["New", k["new"], "--s1"], ["Learning", k.learning, "--s2"], ["Young", k.young, "--s3"],
+    ["Mature", k.mature, "--s4"], ["Suspended", k.suspended, "--s5"]];
+  var total = parts.reduce(function (a, p) { return a + p[1]; }, 0);
+  app.appendChild(el("p", {"class": "note"}, fmt(total) + " cards. Young: interval under 21 days; mature: 21 days or more."));
+  if (total > 0) {
+    var st = el("div", {"class": "stack", role: "img"});
+    parts.forEach(function (p) {
+      if (!p[1]) return;
+      var d = el("div"); d.style.flex = p[1] + " 0 0"; d.style.background = c(p[2]);
+      st.appendChild(d);
+    });
+    app.appendChild(st);
+  }
+  var ct = el("table");
+  var hr = el("tr"); ["", "Cards", "Share"].forEach(function (x) { hr.appendChild(el("th", {}, x)); }); ct.appendChild(hr);
+  parts.forEach(function (p) {
+    var tr = el("tr"), td = el("td");
+    var sw = el("span", {"class": "sw", style: "margin-right:6px"}); sw.style.background = c(p[2]);
+    td.appendChild(sw); td.appendChild(document.createTextNode(p[0]));
+    tr.appendChild(td);
+    tr.appendChild(el("td", {}, fmt(p[1])));
+    tr.appendChild(el("td", {}, total ? Math.round(p[1] / total * 100) + "%" : "–"));
+    ct.appendChild(tr);
+  });
+  app.appendChild(ct);
+
+  // ---- Answer buttons
+  app.appendChild(el("h2", {}, "Answer buttons"));
+  app.appendChild(el("p", {"class": "note"}, "Last " + (period === 30 ? "month" : "3 months")
+    + ". Correct = anything but Again. Young and mature refer to the card before it was answered."));
+  var bt = el("table");
+  var hr2 = el("tr"); ["", "Again", "Hard", "Good", "Easy", "Correct"].forEach(function (x) { hr2.appendChild(el("th", {}, x)); });
+  bt.appendChild(hr2);
+  D.buttons[String(period)].forEach(function (r) {
+    var e = r.eases, sum = e[0] + e[1] + e[2] + e[3];
+    var tr = el("tr");
+    tr.appendChild(el("td", {}, r.kind));
+    e.forEach(function (v) { tr.appendChild(el("td", {}, fmt(v))); });
+    tr.appendChild(el("td", {}, sum ? Math.round((sum - e[0]) / sum * 100) + "%" : "–"));
+    bt.appendChild(tr);
+  });
+  app.appendChild(bt);
+}
+render();
+var lastW = window.innerWidth;
+window.addEventListener("resize", function () { if (window.innerWidth !== lastW) { lastW = window.innerWidth; render(); } });
+</script>
+</body>
+</html>
