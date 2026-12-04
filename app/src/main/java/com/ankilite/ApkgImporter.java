@@ -35,6 +35,7 @@ final class ApkgImporter {
     interface Progress { void on(String msg); }
 
     static String run(Context ctx, Uri uri, Progress pr) throws Exception {
+        Settings.load(ctx); // learning steps and day start, for converting scheduling
         File cache = ctx.getCacheDir();
         File apkg = new File(cache, "import.apkg");
         File col = new File(cache, "import.db");
@@ -216,23 +217,97 @@ final class ApkgImporter {
         return n;
     }
 
+    /**
+     * Copies cards with their scheduling (due date, interval, ease, lapses, suspended, FSRS memory state).
+     * Cards already in AnkiLite keep their AnkiLite progress (INSERT OR IGNORE).
+     */
     private static int copyCards(SQLiteDatabase src, SQLiteDatabase dst) {
-        // Keep existing progress if the same deck is imported again (INSERT OR IGNORE).
-        SQLiteStatement st = dst.compileStatement("INSERT OR IGNORE INTO cards(id, nid, did, ord) VALUES(?,?,?,?)");
-        Cursor c = src.rawQuery("SELECT id, nid, CASE WHEN odid != 0 THEN odid ELSE did END, ord FROM cards", null);
+        long crtMs = 0;
+        Cursor k = src.rawQuery("SELECT crt FROM col", null);
+        try { if (k.moveToFirst()) crtMs = k.getLong(0) * 1000; } finally { k.close(); }
+        int steps = Settings.learnSteps.length;
+
+        SQLiteStatement st = dst.compileStatement("INSERT OR IGNORE INTO cards(id, nid, did, ord, type, due, ivl, ease,"
+                + " reps, lapses, step, susp, stab, diff) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+        Cursor c = src.rawQuery("SELECT id, nid, CASE WHEN odid != 0 THEN odid ELSE did END, ord, type, queue,"
+                + " CASE WHEN odid != 0 AND odue != 0 THEN odue ELSE due END, ivl, factor, reps, lapses, left, data FROM cards", null);
         int n = 0;
         try {
             while (c.moveToNext()) {
+                int type = c.getInt(4), queue = c.getInt(5);
+                long due = c.getLong(6);
+                int ivl = Math.max(0, c.getInt(7)), factor = c.getInt(8), left = c.getInt(11);
+                long dueMs = 0;
+                int step = 0;
+                if (type == 2) {
+                    // review: days since the collection was created
+                    dueMs = Sched.dayStart(crtMs + due * Sched.DAY + Sched.HOUR);
+                } else if (type == 1 || type == 3) {
+                    // learning: epoch seconds (queue 1), or a day number for day-long steps (queue 3)
+                    dueMs = queue == 3 ? Sched.dayStart(crtMs + due * Sched.DAY + Sched.HOUR) : due * 1000;
+                    step = type == 1 ? Math.max(0, Math.min(steps - 1, steps - left % 1000)) : 0;
+                } else {
+                    type = 0;
+                }
+                double s = 0, d = 0;
+                String data = c.isNull(12) ? "" : c.getString(12);
+                if (data.startsWith("{")) {
+                    try {
+                        JSONObject j = new JSONObject(data);
+                        s = j.optDouble("s", 0); d = j.optDouble("d", 0);
+                        if (Double.isNaN(s)) s = 0;
+                        if (Double.isNaN(d)) d = 0;
+                    } catch (Exception ignored) { }
+                }
                 st.clearBindings();
                 st.bindLong(1, c.getLong(0));
                 st.bindLong(2, c.getLong(1));
                 st.bindLong(3, c.getLong(2));
                 st.bindLong(4, c.getLong(3));
+                st.bindLong(5, type);
+                st.bindLong(6, dueMs);
+                st.bindLong(7, type == 2 || type == 3 ? Math.max(1, ivl) : 0);
+                st.bindLong(8, factor > 0 ? factor : 2500);
+                st.bindLong(9, c.getInt(9));
+                st.bindLong(10, c.getInt(10));
+                st.bindLong(11, step);
+                st.bindLong(12, queue == -1 ? 1 : 0);
+                st.bindDouble(13, s);
+                st.bindDouble(14, d);
                 st.executeInsert();
                 n++;
             }
         } finally { c.close(); st.close(); }
+        copyRevlog(src, dst);
         return n;
+    }
+
+    /** Review history, for statistics. Anki's revlog ids (ms timestamps) keep re-imports from duplicating it. */
+    private static void copyRevlog(SQLiteDatabase src, SQLiteDatabase dst) {
+        if (!hasTable(src, "revlog")) return;
+        SQLiteStatement st = dst.compileStatement("INSERT OR IGNORE INTO revlog(id, at, cid, did, ease, type, ivl, lastIvl, ms)"
+                + " VALUES(?,?,?,?,?,?,?,?,?)");
+        Cursor c = src.rawQuery("SELECT r.id, r.cid, r.ease, r.type, r.ivl, r.lastIvl, r.time,"
+                + " CASE WHEN c.odid != 0 THEN c.odid ELSE c.did END FROM revlog r JOIN cards c ON c.id = r.cid", null);
+        try {
+            while (c.moveToNext()) {
+                int ease = c.getInt(2), type = c.getInt(3);
+                if (ease < 1 || ease > 4 || type > 3) continue; // manual reschedules etc.
+                // Anki: 0 learn, 1 review, 2 relearn, 3 early review -> card type before answering
+                int ours = type == 0 ? Sched.LEARNING : type == 2 ? Sched.RELEARNING : Sched.REVIEW;
+                st.clearBindings();
+                st.bindLong(1, c.getLong(0));
+                st.bindLong(2, c.getLong(0));
+                st.bindLong(3, c.getLong(1));
+                st.bindLong(4, c.getLong(7));
+                st.bindLong(5, ease);
+                st.bindLong(6, ours);
+                st.bindLong(7, Math.max(0, c.getInt(4)));
+                st.bindLong(8, Math.max(0, c.getInt(5)));
+                st.bindLong(9, Math.max(0, Math.min(60000, c.getLong(6))));
+                st.executeInsert();
+            }
+        } finally { c.close(); st.close(); }
     }
 
     // ---------- media ----------

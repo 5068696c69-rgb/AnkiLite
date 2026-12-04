@@ -40,7 +40,6 @@ so it works where AnkiDroid shows "WebView outdated".
 ## Not (yet) supported
 - AnkiWeb sync, and downloading straight from AnkiWeb shared-deck pages
   (download in the browser, then open the file with AnkiLite)
-- Keeping review history from an imported deck (all imported cards start as new)
 - FSRS, image occlusion, MathJax/LaTeX, typing the answer, editing cards
 
 ## How to get the APK (no PC needed)
