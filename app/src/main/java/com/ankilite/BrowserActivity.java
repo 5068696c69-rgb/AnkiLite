@@ -70,7 +70,7 @@ public class BrowserActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
 
         search = new EditText(this);
-        search.setHint("Search (ignores case and stress marks)");
+        search.setHint("Search, or tag:name (ignores case and stress marks)");
         search.setSingleLine(true);
         search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         search.addTextChangedListener(new TextWatcher() {
@@ -142,6 +142,41 @@ public class BrowserActivity extends Activity {
         load(); // states may have changed after a preview
     }
 
+    @Override
+    public boolean onCreateOptionsMenu(android.view.Menu menu) {
+        menu.add(0, 1, 0, "Tags").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        if (item.getItemId() != 1) return super.onOptionsItemSelected(item);
+        java.util.TreeSet<String> all = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Cursor c = db.rawQuery("SELECT DISTINCT tags FROM notes WHERE id IN (SELECT nid FROM cards"
+                + (in == null ? "" : " WHERE did IN " + in) + ")", null);
+        try {
+            while (c.moveToNext()) {
+                if (c.isNull(0)) continue;
+                for (String t : c.getString(0).trim().split("\\s+")) if (!t.isEmpty()) all.add(t);
+            }
+        } finally { c.close(); }
+        if (all.isEmpty()) {
+            new AlertDialog.Builder(this).setMessage("No tags here yet. Add tags when editing a note.")
+                    .setPositiveButton("OK", null).show();
+            return true;
+        }
+        final String[] tags = all.toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle("Show cards tagged")
+                .setItems(tags, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        search.setText("tag:" + tags[w] + " ");
+                        search.setSelection(search.getText().length());
+                    }
+                }).show();
+        return true;
+    }
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
@@ -198,7 +233,15 @@ public class BrowserActivity extends Activity {
         long now = System.currentTimeMillis();
         long dayStart = Sched.dayStart(now);
         int today = Sched.dayKey(now);
-        String sql = "SELECT c.id, n.flds, c.ord, c.type, c.due, c.ivl, c.susp, nt.kind, t.name, c.bury"
+        // "tag:verbs tag:food* house" = tagged verbs and food… and containing "house"
+        List<String> tagTerms = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        for (String w : q.split("\\s+")) {
+            if (w.startsWith("tag:") && w.length() > 4) tagTerms.add(w.substring(4));
+            else if (!w.isEmpty()) text.append(text.length() > 0 ? " " : "").append(w);
+        }
+        q = text.toString();
+        String sql = "SELECT c.id, n.flds, c.ord, c.type, c.due, c.ivl, c.susp, nt.kind, t.name, c.bury, n.tags"
                 + " FROM cards c JOIN notes n ON n.id=c.nid"
                 + " LEFT JOIN notetypes nt ON nt.id=n.mid"
                 + " LEFT JOIN templates t ON t.ntid=n.mid AND t.ord=c.ord"
@@ -212,6 +255,17 @@ public class BrowserActivity extends Activity {
             while (c.moveToNext()) {
                 if (++i % 500 == 0 && gen != generation) return null;
                 String[] fields = c.getString(1).split("\u001f", -1);
+                if (!tagTerms.isEmpty()) {
+                    String noteTags = " " + fold(c.isNull(10) ? "" : c.getString(10)) + " ";
+                    boolean all = true;
+                    for (String t : tagTerms) {
+                        boolean m = t.endsWith("*")
+                                ? noteTags.contains(" " + t.substring(0, t.length() - 1))
+                                : noteTags.contains(" " + t + " ") || noteTags.contains(" " + t + "::");
+                        if (!m) { all = false; break; }
+                    }
+                    if (!all) continue;
+                }
                 if (!q.isEmpty()) {
                     boolean hit = false;
                     for (String fl : fields) if (fold(plain(fl)).contains(q)) { hit = true; break; }
@@ -263,13 +317,15 @@ public class BrowserActivity extends Activity {
         Repo.Card card = Repo.byId(db, r.cid);
         if (card == null) return;
         final boolean susp = r.sub.contains("Suspended");
-        String[] items = {"Preview", susp ? "Unsuspend" : "Suspend (don't show when studying)", "Reset to new card"};
+        final long nid = card.nid;
+        String[] items = {"Preview", "Edit note", susp ? "Unsuspend" : "Suspend (don't show when studying)", "Reset to new card"};
         new AlertDialog.Builder(this).setTitle(r.title)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         if (w == 0) preview(r);
-                        else if (w == 1) { Repo.setSuspended(db, r.cid, !susp); load(); }
+                        else if (w == 1) startActivity(new Intent(BrowserActivity.this, NoteEditorActivity.class).putExtra("nid", nid));
+                        else if (w == 2) { Repo.setSuspended(db, r.cid, !susp); load(); }
                         else confirmForget(r);
                     }
                 }).show();

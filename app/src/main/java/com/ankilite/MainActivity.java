@@ -29,7 +29,7 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1, REQ_CATALOG = 2, REQ_EXPORT = 3, REQ_BACKUP = 4, REQ_RESTORE = 5;
     private static final int MENU_IMPORT = 1, MENU_SETTINGS = 2, MENU_SAMPLE = 3, MENU_DOWNLOAD = 4,
-            MENU_CATALOG = 5, MENU_BROWSE = 6, MENU_STATS = 7, MENU_BACKUP = 8;
+            MENU_CATALOG = 5, MENU_BROWSE = 6, MENU_STATS = 7, MENU_BACKUP = 8, MENU_ADD = 9;
 
     /** Long-running work with a progress dialog; returns the message shown when done. */
     interface Job { String run(ApkgImporter.Progress pr) throws Exception; }
@@ -158,6 +158,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         menu.add(0, MENU_IMPORT, 0, "Import .apkg").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        menu.add(0, MENU_ADD, 1, "Add cards");
         menu.add(0, MENU_CATALOG, 1, "Get decks");
         menu.add(0, MENU_DOWNLOAD, 2, "Download deck from link");
         menu.add(0, MENU_BROWSE, 3, "Browse cards");
@@ -176,6 +177,7 @@ public class MainActivity extends Activity {
             return true;
         }
         if (item.getItemId() == MENU_BROWSE) { browse(0, null); return true; }
+        if (item.getItemId() == MENU_ADD) { startActivity(new Intent(this, NoteEditorActivity.class)); return true; }
         if (item.getItemId() == MENU_STATS) { stats(0, null); return true; }
         if (item.getItemId() == MENU_DOWNLOAD) { askDownload(null); return true; }
         if (item.getItemId() == MENU_SAMPLE) { confirmSample(); return true; }
@@ -329,6 +331,9 @@ public class MainActivity extends Activity {
         final List<Runnable> actions = new ArrayList<>();
         labels.add("Browse cards"); actions.add(new Runnable() { public void run() { browse(r.id, r.name); } });
         labels.add("Statistics"); actions.add(new Runnable() { public void run() { stats(r.id, r.name); } });
+        labels.add("Add cards to this deck"); actions.add(new Runnable() { public void run() {
+            startActivity(new Intent(MainActivity.this, NoteEditorActivity.class).putExtra("deck", r.name));
+        } });
         labels.add("Custom study"); actions.add(new Runnable() { public void run() {
             CustomStudy.show(MainActivity.this, r.id, r.name, new Runnable() { public void run() { refresh(); } });
         } });

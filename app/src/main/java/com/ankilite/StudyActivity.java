@@ -379,12 +379,17 @@ public class StudyActivity extends Activity {
         MenuItem m = menu.add(0, 1, 0, "Undo");
         m.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
         m.setEnabled(!undo.isEmpty());
+        menu.add(0, 2, 1, "Edit note");
         return true;
     }
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == 1) { undoLast(); return true; }
+        if (item.getItemId() == 2 && card != null) {
+            startActivityForResult(new android.content.Intent(this, NoteEditorActivity.class).putExtra("nid", card.nid), 7);
+            return true;
+        }
         return super.onOptionsItemSelected(item);
     }
 
@@ -577,6 +582,15 @@ public class StudyActivity extends Activity {
             player.release();
             player = null;
         }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != 7 || card == null) return;
+        ntCache.clear();
+        if (res == RESULT_OK) forcedCid = card.id;   // edited: show it again with the changes
+        if (res == RESULT_OK || res == RESULT_FIRST_USER) showQuestion(); // deleted: next card
     }
 
     // Volume keys: down = show answer / Good, up = Again (when enabled in Settings)

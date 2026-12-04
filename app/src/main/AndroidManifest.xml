@@ -60,5 +60,10 @@
         <activity
             android:name=".StatsActivity"
             android:exported="false" />
+
+        <activity
+            android:name=".NoteEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
     </application>
 </manifest>
