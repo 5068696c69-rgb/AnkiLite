@@ -78,6 +78,18 @@ public class SettingsActivity extends Activity {
         number(Settings.DAY_START, "Next day starts at", "o'clock", 4, 0, 23, "Hour (0–23) when the daily limits reset.");
         number(Settings.LEARN_AHEAD, "Learn ahead limit", "minutes", 20, 0, 1440,
                 "When nothing else is due, show learning cards due within this many minutes.");
+        choice(Settings.SCHEDULER, "Scheduler", 0,
+                "SM-2 is Anki's classic algorithm. FSRS predicts when you'll forget and usually needs fewer reviews.",
+                "SM-2 (classic)", "FSRS");
+        number(Settings.RETENTION, "Desired retention (FSRS)", "%", 90, 70, 99,
+                "How likely you should be to remember a card when it comes due. Higher means more reviews.");
+        toggle(Settings.BURY_NEW, "Bury related new cards", true,
+                "Hide a note's other new cards until tomorrow, e.g. the reverse card of a word you just learned.");
+        toggle(Settings.BURY_REVIEW, "Bury related review cards", true,
+                "Hide a note's other review cards until tomorrow.");
+        number(Settings.LEECH_THRESHOLD, "Leech threshold", "lapses", 8, 1, 99,
+                "A card you've forgotten this many times is a leech (and again every half as many lapses after).");
+        choice(Settings.LEECH_ACTION, "Leech action", 0, null, "Suspend card and tag it \"leech\"", "Only tag it \"leech\"");
 
         header("Display & audio");
         toggle(Settings.NIGHT, "Night mode", false, "Dark cards. Uses the deck's own dark theme when it has one.");

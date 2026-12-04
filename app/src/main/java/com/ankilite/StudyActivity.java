@@ -57,6 +57,9 @@ public class StudyActivity extends Activity {
         long revlogId;
         int day;
         String label;       // e.g. "Good"
+        List<Long> buried = new ArrayList<>();
+        boolean leechSuspended;
+        String tagsBefore;  // set when the answer tagged the note as a leech
     }
     private static final int MAX_UNDO = 50;
     private final ArrayDeque<UndoEntry> undo = new ArrayDeque<>();
@@ -238,6 +241,8 @@ public class StudyActivity extends Activity {
             Repo.save(db, card.id, after);
             u.revlogId = Repo.log(db, card, btn, after, now, now - shownAt);
             if (card.st.type == Sched.NEW) Repo.incNewDone(db, did, day);
+            u.buried = Repo.burySiblings(db, card, now);
+            leech(u, after, btn);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         if (card.st.type == Sched.REVIEW) Settings.incRevDone(this, did, day);
@@ -245,6 +250,27 @@ public class StudyActivity extends Activity {
         while (undo.size() > MAX_UNDO) undo.removeLast();
         invalidateOptionsMenu();
         showQuestion();
+    }
+
+    /**
+     * A review card forgotten leechThreshold times (and every half as many after that) is a leech:
+     * tag its note "leech" and, depending on the setting, suspend it.
+     */
+    private void leech(UndoEntry u, Sched.State after, int btn) {
+        if (u.card.st.type != Sched.REVIEW || btn != 1) return;
+        int t = Settings.leechThreshold, n = after.lapses;
+        if (n < t || (n - t) % Math.max(1, t / 2) != 0) return;
+        String before = Repo.tags(db, u.card.nid);
+        if (Repo.addTag(db, u.card.nid, "leech")) u.tagsBefore = before;
+        if (Settings.leechSuspend) {
+            Repo.setSuspended(db, u.card.id, true);
+            u.leechSuspended = true;
+        }
+        final String msg = "Leech: you've forgotten this card " + n + " times."
+                + (Settings.leechSuspend ? " It is suspended; find it in the browser under Suspended." : " It is tagged \"leech\".");
+        runOnUiThread(new Runnable() {
+            @Override public void run() { Toast.makeText(StudyActivity.this, msg, Toast.LENGTH_LONG).show(); }
+        });
     }
 
     /** Puts the last answered card back exactly as it was and shows its question again. */
@@ -256,6 +282,9 @@ public class StudyActivity extends Activity {
             Repo.save(db, u.card.id, u.card.st);
             if (u.revlogId > 0) Repo.unlog(db, u.revlogId);
             if (u.card.st.type == Sched.NEW) Repo.decNewDone(db, did, u.day);
+            Repo.unbury(db, u.buried);
+            if (u.leechSuspended) Repo.setSuspended(db, u.card.id, false);
+            if (u.tagsBefore != null) Repo.setTags(db, u.card.nid, u.tagsBefore);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         if (u.card.st.type == Sched.REVIEW) Settings.decRevDone(this, did, u.day);

@@ -48,29 +48,72 @@ final class Repo {
 
     /** {new, learning, review, total} */
     static int[] counts(SQLiteDatabase db, String in, int newRemaining, int revRemaining, long dayEnd) {
-        int nw = Math.min(Math.max(0, newRemaining), count(db, "SELECT count(*) FROM cards WHERE susp=0 AND type=0 AND did IN " + in));
-        int lrn = count(db, "SELECT count(*) FROM cards WHERE susp=0 AND type IN (1,3) AND due<" + dayEnd + " AND did IN " + in);
+        int nw = Math.min(Math.max(0, newRemaining), count(db, "SELECT count(*) FROM cards WHERE " + active() + " AND type=0 AND did IN " + in));
+        int lrn = count(db, "SELECT count(*) FROM cards WHERE " + active() + " AND type IN (1,3) AND due<" + dayEnd + " AND did IN " + in);
         int rev = Math.min(Math.max(0, revRemaining),
-                count(db, "SELECT count(*) FROM cards WHERE susp=0 AND type=2 AND due<" + dayEnd + " AND did IN " + in));
+                count(db, "SELECT count(*) FROM cards WHERE " + active() + " AND type=2 AND due<" + dayEnd + " AND did IN " + in));
         int total = count(db, "SELECT count(*) FROM cards WHERE did IN " + in);
         return new int[]{nw, lrn, rev, total};
     }
 
-    private static final String COLS = "SELECT id, nid, did, ord, type, due, ivl, ease, step, lapses, reps FROM cards WHERE susp=0 AND ";
+    private static final String SELECT = "SELECT id, nid, did, ord, type, due, ivl, ease, step, lapses, reps, stab, diff FROM cards WHERE ";
+
+    /** Cards that can be studied now: not suspended, not buried today. */
+    static String active() {
+        return "susp=0 AND bury<>" + Sched.dayKey(System.currentTimeMillis());
+    }
+
+    private static String cols() { return SELECT + active() + " AND "; }
 
     static Card next(SQLiteDatabase db, String in, int newRemaining, int revRemaining, long now, long dayEnd) {
-        Card c = one(db, COLS + "type IN (1,3) AND due<=" + now + " AND did IN " + in + " ORDER BY due LIMIT 1");
-        if (c == null && revRemaining > 0) c = one(db, COLS + "type=2 AND due<" + dayEnd + " AND did IN " + in + " ORDER BY due, random() LIMIT 1");
-        if (c == null && newRemaining > 0) c = one(db, COLS + "type=0 AND did IN " + in
+        Card c = one(db, cols() + "type IN (1,3) AND due<=" + now + " AND did IN " + in + " ORDER BY due LIMIT 1");
+        if (c == null && revRemaining > 0) c = one(db, cols() + "type=2 AND due<" + dayEnd + " AND did IN " + in + " ORDER BY due, random() LIMIT 1");
+        if (c == null && newRemaining > 0) c = one(db, cols() + "type=0 AND did IN " + in
                 + (Settings.randomNew ? " ORDER BY random() LIMIT 1" : " ORDER BY nid, ord LIMIT 1"));
         // learn ahead so the session doesn't stall on a short learning step
-        if (c == null) c = one(db, COLS + "type IN (1,3) AND due<=" + (now + Settings.learnAheadMin * Sched.MIN) + " AND did IN " + in + " ORDER BY due LIMIT 1");
+        if (c == null) c = one(db, cols() + "type IN (1,3) AND due<=" + (now + Settings.learnAheadMin * Sched.MIN) + " AND did IN " + in + " ORDER BY due LIMIT 1");
         return c;
     }
 
     /** Any card by id, suspended or not (for previews). */
     static Card byId(SQLiteDatabase db, long cid) {
-        return one(db, "SELECT id, nid, did, ord, type, due, ivl, ease, step, lapses, reps FROM cards WHERE id=" + cid);
+        return one(db, SELECT + "id=" + cid);
+    }
+
+    /** Hides the note's other new/review cards until tomorrow; returns their ids (for undo). */
+    static List<Long> burySiblings(SQLiteDatabase db, Card card, long now) {
+        List<Long> ids = new ArrayList<>();
+        if (!Settings.buryNew && !Settings.buryReview) return ids;
+        int day = Sched.dayKey(now);
+        long dayEnd = Sched.dayStart(now) + Sched.DAY;
+        String kinds = Settings.buryNew && Settings.buryReview ? "(type=0 OR (type=2 AND due<" + dayEnd + "))"
+                : Settings.buryNew ? "type=0" : "(type=2 AND due<" + dayEnd + ")";
+        Cursor c = db.rawQuery("SELECT id FROM cards WHERE nid=" + card.nid + " AND id<>" + card.id
+                + " AND susp=0 AND bury<>" + day + " AND " + kinds, null);
+        try { while (c.moveToNext()) ids.add(c.getLong(0)); } finally { c.close(); }
+        for (long id : ids) db.execSQL("UPDATE cards SET bury=? WHERE id=?", new Object[]{day, id});
+        return ids;
+    }
+
+    static void unbury(SQLiteDatabase db, List<Long> ids) {
+        for (long id : ids) db.execSQL("UPDATE cards SET bury=0 WHERE id=?", new Object[]{id});
+    }
+
+    static String tags(SQLiteDatabase db, long nid) {
+        Cursor c = db.rawQuery("SELECT tags FROM notes WHERE id=" + nid, null);
+        try { return c.moveToFirst() && !c.isNull(0) ? c.getString(0) : ""; } finally { c.close(); }
+    }
+
+    static void setTags(SQLiteDatabase db, long nid, String tags) {
+        db.execSQL("UPDATE notes SET tags=? WHERE id=?", new Object[]{tags.trim(), nid});
+    }
+
+    /** Adds a tag to a note if missing; returns true if it was added. */
+    static boolean addTag(SQLiteDatabase db, long nid, String tag) {
+        String t = tags(db, nid);
+        for (String x : t.trim().split("\\s+")) if (x.equalsIgnoreCase(tag)) return false;
+        setTags(db, nid, t.trim() + " " + tag);
+        return true;
     }
 
     static void setSuspended(SQLiteDatabase db, long cid, boolean susp) {
@@ -79,7 +122,7 @@ final class Repo {
 
     /** Back to a new card, progress cleared. */
     static void forget(SQLiteDatabase db, long cid) {
-        db.execSQL("UPDATE cards SET type=0, due=0, ivl=0, ease=2500, step=0, lapses=0, reps=0 WHERE id=?", new Object[]{cid});
+        db.execSQL("UPDATE cards SET type=0, due=0, ivl=0, ease=2500, step=0, lapses=0, reps=0, stab=0, diff=0, bury=0 WHERE id=?", new Object[]{cid});
     }
 
     private static Card one(SQLiteDatabase db, String sql) {
@@ -90,6 +133,7 @@ final class Repo {
             c.id = q.getLong(0); c.nid = q.getLong(1); c.did = q.getLong(2); c.ord = q.getInt(3);
             c.st.type = q.getInt(4); c.st.due = q.getLong(5); c.st.ivl = q.getInt(6); c.st.ease = q.getInt(7);
             c.st.step = q.getInt(8); c.st.lapses = q.getInt(9); c.st.reps = q.getInt(10);
+            c.st.stab = q.getDouble(11); c.st.diff = q.getDouble(12);
             return c;
         } finally { q.close(); }
     }
@@ -112,6 +156,7 @@ final class Repo {
         ContentValues v = new ContentValues();
         v.put("type", s.type); v.put("due", s.due); v.put("ivl", s.ivl); v.put("ease", s.ease);
         v.put("step", s.step); v.put("lapses", s.lapses); v.put("reps", s.reps);
+        v.put("stab", s.stab); v.put("diff", s.diff);
         db.update("cards", v, "id=?", new String[]{String.valueOf(cardId)});
     }
 

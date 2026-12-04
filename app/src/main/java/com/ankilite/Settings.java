@@ -14,7 +14,9 @@ final class Settings {
             RELEARN_MIN = "relearnMin", MAX_IVL = "maxIvl", NEW_ORDER = "newOrder",
             DAY_START = "dayStartHour", LEARN_AHEAD = "learnAheadMin",
             NIGHT = "nightMode", TEXT_ZOOM = "textZoom", AUTOPLAY = "autoplay", SCREEN_ON = "keepScreenOn",
-            CATALOG = "catalogUrl";
+            CATALOG = "catalogUrl", BURY_NEW = "buryNew", BURY_REVIEW = "buryReview",
+            LEECH_THRESHOLD = "leechThreshold", LEECH_ACTION = "leechAction",
+            SCHEDULER = "scheduler", RETENTION = "retention";
 
     static final String DEFAULT_STEPS = "1 10";
     /** The deck list shipped with the app; anyone can host their own (see README). */
@@ -27,6 +29,9 @@ final class Settings {
     static long relearn;
     static boolean randomNew, night, autoplay, keepScreenOn;
     static String catalogUrl;
+    static boolean buryNew, buryReview, fsrs, leechSuspend;
+    static int leechThreshold;
+    static double retention; // FSRS desired retention, 0.70–0.99
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -49,6 +54,12 @@ final class Settings {
         autoplay = p.getBoolean(AUTOPLAY, true);
         keepScreenOn = p.getBoolean(SCREEN_ON, false);
         catalogUrl = p.getString(CATALOG, DEFAULT_CATALOG);
+        buryNew = p.getBoolean(BURY_NEW, true);
+        buryReview = p.getBoolean(BURY_REVIEW, true);
+        leechThreshold = p.getInt(LEECH_THRESHOLD, 8);
+        leechSuspend = p.getInt(LEECH_ACTION, 0) == 0;
+        fsrs = p.getInt(SCHEDULER, 0) == 1;
+        retention = Math.max(70, Math.min(99, p.getInt(RETENTION, 90))) / 100.0;
     }
 
     /** "1 10 1h 1d" -> minutes, hours or days; returns null if nothing valid. */

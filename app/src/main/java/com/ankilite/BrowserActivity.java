@@ -197,7 +197,8 @@ public class BrowserActivity extends Activity {
     private List<Row> query(String q, int f, int gen) {
         long now = System.currentTimeMillis();
         long dayStart = Sched.dayStart(now);
-        String sql = "SELECT c.id, n.flds, c.ord, c.type, c.due, c.ivl, c.susp, nt.kind, t.name"
+        int today = Sched.dayKey(now);
+        String sql = "SELECT c.id, n.flds, c.ord, c.type, c.due, c.ivl, c.susp, nt.kind, t.name, c.bury"
                 + " FROM cards c JOIN notes n ON n.id=c.nid"
                 + " LEFT JOIN notetypes nt ON nt.id=n.mid"
                 + " LEFT JOIN templates t ON t.ntid=n.mid AND t.ord=c.ord"
@@ -230,7 +231,8 @@ public class BrowserActivity extends Activity {
                 int ord = c.getInt(2);
                 String card = c.getInt(7) == 1 ? "Cloze " + (ord + 1) : c.isNull(8) ? "Card " + (ord + 1) : c.getString(8);
                 r.sub = card + "  ·  " + state(c.getInt(3), c.getLong(4), c.getInt(5), now, dayStart)
-                        + (c.getInt(6) == 1 ? "  ·  Suspended" : "");
+                        + (c.getInt(6) == 1 ? "  ·  Suspended" : "")
+                        + (c.getInt(9) == today && c.getInt(6) == 0 ? "  ·  Buried until tomorrow" : "");
                 out.add(r);
             }
         } finally { c.close(); }
