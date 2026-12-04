@@ -1,0 +1,18 @@
+{
+  "decks": [
+    {
+      "name": "Russian alphabet",
+      "description": "All 33 Cyrillic letters: the sound, and an example word with its stress mark.",
+      "url": "russian-alphabet.apkg",
+      "cards": 33,
+      "size": "5 KB"
+    },
+    {
+      "name": "World capitals",
+      "description": "Capitals of 43 countries, asked both ways (country → capital and capital → country).",
+      "url": "world-capitals.apkg",
+      "cards": 86,
+      "size": "6 KB"
+    }
+  ]
+}
