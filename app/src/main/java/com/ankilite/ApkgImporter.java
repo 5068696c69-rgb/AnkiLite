@@ -100,6 +100,14 @@ final class ApkgImporter {
         try { return c.moveToFirst() && c.getInt(0) > 0; } finally { c.close(); }
     }
 
+    private static boolean hasColumn(SQLiteDatabase db, String table, String column) {
+        Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+        try {
+            while (c.moveToNext()) if (column.equalsIgnoreCase(c.getString(1))) return true;
+            return false;
+        } finally { c.close(); }
+    }
+
     /** Schema 18 (Anki 2.1.28+): separate tables with protobuf configs. */
     private static void importModernMeta(SQLiteDatabase src, SQLiteDatabase dst) {
         Cursor c = src.rawQuery("SELECT id, name, config FROM notetypes", null);
@@ -285,6 +293,11 @@ final class ApkgImporter {
     /** Review history, for statistics. Anki's revlog ids (ms timestamps) keep re-imports from duplicating it. */
     private static void copyRevlog(SQLiteDatabase src, SQLiteDatabase dst) {
         if (!hasTable(src, "revlog")) return;
+        // Some exporters write a revlog without the standard columns; history is optional, so skip it then.
+        for (String col : new String[]{"ease", "type", "ivl", "lastIvl", "time"}) {
+            if (!hasColumn(src, "revlog", col)) return;
+        }
+        if (!hasColumn(src, "cards", "odid")) return;
         SQLiteStatement st = dst.compileStatement("INSERT OR IGNORE INTO revlog(id, at, cid, did, ease, type, ivl, lastIvl, ms)"
                 + " VALUES(?,?,?,?,?,?,?,?,?)");
         Cursor c = src.rawQuery("SELECT r.id, r.cid, r.ease, r.type, r.ivl, r.lastIvl, r.time,"

@@ -106,8 +106,8 @@ CREATE TABLE cards (id integer primary key, nid integer not null, did integer no
   mod integer not null, usn integer not null, type integer not null, queue integer not null, due integer not null,
   ivl integer not null, factor integer not null, reps integer not null, lapses integer not null,
   left integer not null, odue integer not null, odid integer not null, flags integer not null, data text not null);
-CREATE TABLE revlog (id integer primary key, cid integer not null, usn integer not null, ivl integer not null,
-  lastIvl integer not null, factor integer not null, time integer not null, type integer not null);
+CREATE TABLE revlog (id integer primary key, cid integer not null, usn integer not null, ease integer not null,
+  ivl integer not null, lastIvl integer not null, factor integer not null, time integer not null, type integer not null);
 CREATE TABLE graves (usn integer not null, oid integer not null, type integer not null);
 CREATE INDEX ix_notes_usn on notes (usn);
 CREATE INDEX ix_cards_usn on cards (usn);
